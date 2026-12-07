@@ -35,7 +35,7 @@ export function outcomeName(c: Claim, v: Vocabulary): string {
   if (e === "DFS") return "Alive and cancer-free after surgery" + stat;
   if (e === "CNS progression") return "Brain was the first place the cancer grew";
   if (e === "Quality of life") return "Time until quality of life worsened (median)";
-  return e;
+  return e.replace(/^ORR\b/, term(v, "response"));
 }
 
 function Glance({ drug }: { drug: Drug }) {
@@ -150,7 +150,7 @@ function OutcomeTable({ tr, drugName }: { tr: TrialResult; drugName: string }) {
                     <ul className="space-y-0.5 text-xs">
                       {c.items.map((i) => (
                         <li key={i.label}>
-                          <span className="text-slate-500">{i.label}:</span> <strong>{i.value_raw}{c.unit === "%" && !/\(/.test(i.label) ? "%" : ""}</strong>
+                          <span className="text-slate-500">{i.label}:</span> <strong>{i.value_raw}{c.unit === "%" && !/\(n\)|months|median|hazard/i.test(i.label) ? "%" : ""}</strong>
                         </li>
                       ))}
                     </ul>
