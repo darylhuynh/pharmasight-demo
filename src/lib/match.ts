@@ -1,0 +1,194 @@
+import type { Facets, LineKey, SearchDoc, Tier } from "./types";
+
+// Design Section 5.4. Deterministic and explainable; in production this runs server-side (SEC-04).
+export interface QueryFacets {
+  area?: boolean;
+  disease?: "lung";
+  histology?: "nsclc" | "sclc";
+  biomarker?: "alk" | "her2mut" | "her2ihc3" | "her2" | "egfr";
+  drug?: string;
+  stage?: "metastatic" | "resected";
+  line?: LineKey | "after-any";
+  sex?: "female" | "male";
+  age?: number;
+  ancestry?: "east-asian";
+  brain?: boolean;
+  country?: "US";
+}
+
+export type FacetKey = keyof QueryFacets;
+
+export const WEIGHTS: Record<FacetKey, number> = {
+  area: 0.5,
+  disease: 3,
+  histology: 3,
+  biomarker: 3,
+  drug: 3,
+  stage: 2,
+  line: 2,
+  sex: 1,
+  age: 1,
+  ancestry: 1,
+  brain: 1,
+  country: 1,
+};
+
+export const TIER_SCORE: Record<Tier, number> = { specific: 1, included: 0.85, "not-stated": 0.6, excluded: 0 };
+
+export interface FacetScore {
+  facet: FacetKey;
+  score: number;
+  tier: string;
+  reason?: string;
+  claim?: string;
+  excluded?: boolean;
+}
+
+export interface MatchResult {
+  pct: number;
+  capped: boolean;
+  breakdown: FacetScore[];
+  excludedReasons: string[];
+}
+
+const ALK_CLASS = new Set(["alectinib", "lorlatinib", "brigatinib", "crizotinib", "ceritinib", "neladalkib", "tri-611"]);
+
+function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: boolean } {
+  if (!t) return { score: TIER_SCORE["not-stated"], tier: "not stated", excluded: false };
+  return { score: TIER_SCORE[t], tier: t.replace("-", " "), excluded: t === "excluded" };
+}
+
+function hierarchy(score: number, tier: string, reason?: string): Omit<FacetScore, "facet"> {
+  return { score, tier, reason };
+}
+
+function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: SearchDoc): Omit<FacetScore, "facet"> | null {
+  const reasons = f?.reasons ?? {};
+  const claims = f?.claims ?? {};
+  switch (key) {
+    case "area":
+      return hierarchy(f ? (f.area === "oncology" ? 1 : 0) : 0.6, f ? "exact" : "not stated");
+    case "disease": {
+      if (!f) return hierarchy(0.6, "not stated");
+      if (f.disease === "lung") {
+        const narrower = !q.histology && !q.biomarker && f.histology?.includes("nsclc");
+        return narrower ? hierarchy(0.9, "narrower", "Content is about non-small cell lung cancer") : hierarchy(1, "exact");
+      }
+      if (f.disease === "solid") return hierarchy(0.7, "broader", reasons.disease ?? "Covers several cancer types");
+      return hierarchy(0, "unrelated");
+    }
+    case "histology": {
+      if (!f?.histology) return hierarchy(0.6, "not stated");
+      if (f.histology.includes(q.histology!)) return hierarchy(1, "exact");
+      if (f.histology.includes("multiple")) return hierarchy(0.7, "broader");
+      return hierarchy(0.3, "sibling", "Different lung cancer type");
+    }
+    case "biomarker": {
+      if (!f?.biomarkers) return hierarchy(0.6, "not stated");
+      const b = f.biomarkers;
+      const want = q.biomarker!;
+      const keys = want === "her2" ? ["her2mut", "her2ihc3"] : [want];
+      if (keys.some((k) => b[k] === "excluded")) {
+        return { score: 0, tier: "excluded", reason: reasons.biomarker ?? "Excludes this biomarker", claim: claims.biomarker, excluded: true };
+      }
+      if (keys.some((k) => b[k] === "required")) return { score: 1, tier: "exact", claim: claims.biomarker };
+      const requiresOther = Object.values(b).includes("required");
+      if (requiresOther) {
+        if (want.startsWith("her2") && (b.her2mut === "required" || b.her2ihc3 === "required")) return hierarchy(0.3, "sibling", "Different HER2 result");
+        return hierarchy(0.3, "sibling", reasons.biomarker ?? "Studied a different genetic sub-type");
+      }
+      return hierarchy(0.7, "broader", reasons.biomarker ?? "Not specific to a genetic sub-type");
+    }
+    case "drug": {
+      const drugs = new Set([doc.drug, ...(doc.drugs ?? [])].filter(Boolean) as string[]);
+      if (drugs.size === 0) return hierarchy(0.6, "not stated");
+      if (drugs.has(q.drug!)) return hierarchy(1, "exact");
+      if (ALK_CLASS.has(q.drug!) && [...drugs].some((d) => ALK_CLASS.has(d))) return hierarchy(0.3, "same class", "Another ALK inhibitor");
+      return hierarchy(0, "unrelated");
+    }
+    case "stage": {
+      if (!f?.stage) return hierarchy(0.6, "not stated");
+      if (f.stage.includes(q.stage!)) return { score: 1, tier: "specific" };
+      return { score: 0, tier: "excluded", excluded: true, reason: reasons.stage ?? (q.stage === "metastatic" ? "Studied early-stage disease only" : "Studied metastatic disease only") };
+    }
+    case "line": {
+      if (!f?.lines) return hierarchy(0.6, "not stated");
+      let t: Tier | undefined;
+      if (q.line === "after-any") {
+        const order: Tier[] = ["specific", "included", "not-stated", "excluded"];
+        const vals = (["after-crizotinib", "after-alectinib", "after-lorlatinib"] as LineKey[]).map((k) => f.lines?.[k]).filter(Boolean) as Tier[];
+        t = vals.sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+      } else {
+        t = f.lines[q.line as LineKey];
+      }
+      const r = tierOf(t);
+      let reason = reasons[q.line as string] ?? reasons.line;
+      if (f.lines["requires-platinum"] && q.line && q.line !== "first-line") {
+        return { score: 0, tier: "excluded", excluded: true, reason: reasons.line ?? "Required previous platinum chemotherapy", claim: claims.line };
+      }
+      if (r.excluded && !reason) reason = "Not studied at this point in treatment";
+      return { ...r, reason, claim: claims.line };
+    }
+    case "sex":
+      if (!f) return hierarchy(0.6, "not stated");
+      return { score: TIER_SCORE.included, tier: "included", reason: "Enrolled women and men; results not reported separately by sex" };
+    case "age":
+      if (!f) return hierarchy(0.6, "not stated");
+      return { score: TIER_SCORE.included, tier: "included", reason: "Adults enrolled with no upper age limit" };
+    case "ancestry": {
+      if (!f) return hierarchy(0.6, "not stated");
+      if (f.ancestry === "specific") return { score: 1, tier: "specific", reason: reasons.ancestry ?? "Results reported for Asian patients" };
+      if (doc.type === "trial" && !doc.has_results) return { score: TIER_SCORE["not-stated"], tier: "not stated", reason: "No enrollment data posted yet" };
+      return { score: TIER_SCORE.included, tier: "included", reason: "Asian patients were enrolled; results not reported separately" };
+    }
+    case "brain": {
+      if (!f) return hierarchy(0.6, "not stated");
+      const r = tierOf(f.brain);
+      return { ...r, reason: reasons.brain ?? (r.excluded ? "Excludes people with active brain metastases" : undefined), claim: claims.brain };
+    }
+    case "country": {
+      if (doc.type !== "trial") return null;
+      return doc.us_sites ? { score: 1, tier: "specific", reason: "Has sites in the United States" } : { score: 0.3, tier: "elsewhere", reason: "No sites in the United States" };
+    }
+  }
+}
+
+export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new Set()): MatchResult {
+  const breakdown: FacetScore[] = [];
+  let num = 0;
+  let den = 0;
+  for (const key of Object.keys(WEIGHTS) as FacetKey[]) {
+    if (q[key] === undefined || q[key] === false || skip.has(key)) continue;
+    const s = scoreFacet(key, q, doc.facets, doc);
+    if (!s) continue;
+    breakdown.push({ facet: key, ...s });
+    num += WEIGHTS[key] * s.score;
+    den += WEIGHTS[key];
+  }
+  if (den === 0) return { pct: 0, capped: false, breakdown, excludedReasons: [] };
+  // A different disease (L2) is not a "closest match"; L1 and L2 are never relaxed.
+  if (breakdown.some((b) => b.facet === "disease" && b.score === 0)) return { pct: 0, capped: false, breakdown, excludedReasons: [] };
+  let pct = Math.round((100 * num) / den);
+  const excluded = breakdown.filter((b) => b.excluded);
+  const capped = excluded.length > 0 && pct > 40;
+  if (excluded.length) pct = Math.min(pct, 40);
+  return { pct, capped, breakdown, excludedReasons: excluded.map((e) => e.reason ?? "Not eligible") };
+}
+
+// Relaxation order (SRCH-04): population detail, stage, line, biomarker, histology. L1/L2 never relaxed.
+export const RELAX_ORDER: FacetKey[][] = [["sex", "age", "ancestry", "brain", "country"], ["stage"], ["line"], ["biomarker"], ["histology"]];
+
+export const FACET_LABEL: Record<FacetKey, string> = {
+  area: "Area",
+  disease: "Disease",
+  histology: "Type",
+  biomarker: "Sub-type",
+  drug: "Treatment",
+  stage: "Stage",
+  line: "Prior treatment",
+  sex: "Sex",
+  age: "Age",
+  ancestry: "Ancestry",
+  brain: "Brain mets",
+  country: "Location",
+};

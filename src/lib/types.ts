@@ -1,0 +1,440 @@
+export type Tier = "specific" | "included" | "not-stated" | "excluded";
+export type LineKey = "first-line" | "after-crizotinib" | "after-alectinib" | "after-lorlatinib";
+
+export interface Arm {
+  label: string;
+  value: number | string | null;
+  value_raw?: string | null;
+  ci?: (number | string | null)[] | null;
+  ci_raw?: (string | null)[] | null;
+  n?: number | string | null;
+  note?: string | null;
+  affected?: number;
+}
+
+export interface Item {
+  label: string;
+  value: number | string | null;
+  value_raw?: string | null;
+  ci_raw?: (string | null)[] | null;
+  of?: number;
+  kind?: string;
+}
+
+export interface Source {
+  doc: string;
+  source_id: string;
+  source_name: string;
+  title: string | null;
+  url: string;
+  api_url: string;
+  section: string | null;
+  pointer?: string[] | null;
+  anchor?: string | null;
+  quote: string;
+  retrieved_at: string;
+  sha256: string;
+  archive_path: string;
+  table_caption?: string;
+  row_label?: string;
+  field?: string | null;
+}
+
+export interface Claim {
+  id: string;
+  kind: string;
+  drug?: string | null;
+  comparator?: string | null;
+  trial?: string | null;
+  pub?: string | null;
+  endpoint: string;
+  stat: string;
+  assessor?: string | null;
+  unit?: string | null;
+  population?: string | null;
+  subgroup?: string | null;
+  setting?: Record<string, string> | null;
+  evidence?: string | null;
+  group?: string | null;
+  cutoff?: string | null;
+  arms: Arm[];
+  items?: Item[];
+  effect?: { type: string; value: number | string | null; value_raw?: string | null; ci?: (number | string | null)[] | null; ci_raw?: (string | null)[] | null; p?: string | null } | null;
+  text?: string;
+  facet?: string;
+  effect_on_match?: string;
+  value?: string;
+  list?: string;
+  source: Source;
+  available_from?: string | null;
+  available_from_basis?: string;
+  label_history?: { versions_checked: number; versions_containing: string[]; first_seen: string | null; first_seen_doc: string | null };
+  label_version?: string;
+  status: "corroborated" | "conflicted" | "single-source";
+  corroborated_by: string[];
+  validation_count: number;
+  conflicts_with: string[];
+  time_frame?: string;
+}
+
+export interface Facets {
+  area?: string;
+  disease?: string;
+  histology?: string[];
+  biomarkers?: Record<string, "required" | "excluded" | "not-stated">;
+  stage?: string[];
+  lines?: Partial<Record<LineKey, Tier>> & { "requires-platinum"?: boolean };
+  brain?: Tier;
+  ancestry?: Tier;
+  goal?: string;
+  reasons?: Record<string, string>;
+  claims?: Record<string, string>;
+}
+
+export interface Approval {
+  id: string;
+  drug: string;
+  application: string;
+  submission: string;
+  class: string;
+  date: string;
+  date_iso: string;
+  statement: string | null;
+  letter_url: string | null;
+  claim: string | null;
+}
+
+export interface DrugUnit {
+  id: string;
+  label: string;
+  trials: string[];
+  facets: Facets;
+  requires?: string;
+  headline: string;
+}
+
+export interface Goal {
+  plain: string[];
+  claims: string[];
+}
+
+export interface Drug {
+  id: string;
+  name: string;
+  brand: string | null;
+  manufacturer?: string;
+  modality?: string;
+  drug_class?: string;
+  class_id?: string;
+  route?: string;
+  hierarchy?: string[];
+  curated?: boolean;
+  color?: string;
+  plain_what?: string;
+  plain_how?: string;
+  units?: DrugUnit[];
+  goals?: Record<string, Goal>;
+  icon_chart?: { claim: string; arm: string; label: string };
+  side_effects?: { common: string; serious: string; fatal: string; discontinuation: string; boxed: string | null; special: string[] };
+  who_studied?: string[];
+  pharmacology?: string[];
+  dosing?: string;
+  indications?: string[];
+  trials?: string[];
+  publications?: string[];
+  other_options?: string[];
+  label?: { version: string; effective_date: string; set_id: string; dailymed_url: string; manufacturer: string; pharm_class_epc: string[]; pharm_class_moa: string[]; route: string[] };
+  approvals?: Approval[];
+  option?: boolean;
+  kind?: string;
+  type_label?: string;
+  plain?: string;
+  claims?: string[];
+  facets?: Facets;
+}
+
+export interface Trial {
+  id: string;
+  acronym: string | null;
+  title: string;
+  official_title: string;
+  plain_title: string;
+  role: string;
+  drugs: string[];
+  facets: Facets | null;
+  sponsor: string;
+  status: string;
+  why_stopped: string | null;
+  phases: string[];
+  allocation: string | null;
+  masking: string | null;
+  enrollment: number | null;
+  dates: Record<string, string | null>;
+  conditions: string[];
+  interventions: { type: string; name: string; other_names: string[] }[];
+  arms: { label: string; type: string; description: string }[];
+  primary_outcomes: string[];
+  brief_summary: string;
+  eligibility: { min_age: string | null; max_age: string | null; sex: string; inclusion: string[]; exclusion: string[] };
+  locations: { count: number; countries: string[]; us_states: string[] };
+  has_results: boolean;
+  outcomes: { type: string; title: string; unit: string | null; param: string | null; class: string | null; values: { group: string; value: string; lower: string | null; upper: string | null }[]; analysis: { param_type: string; value: string; ci_lower: string; ci_upper: string; p_value: string } | null; time_frame: string }[];
+  adverse_events: { time_frame: string; groups: { title: string; deaths: (number | null)[]; serious: (number | null)[]; other: (number | null)[] }[]; top_serious: { term: string; organ_system: string; stats: Record<string, (number | null)[]> }[] } | null;
+  claims: string[];
+  publications: string[];
+  url: string;
+  retrieved_at: string;
+}
+
+export interface Publication {
+  id: string;
+  title: string;
+  journal: string;
+  authors: string[];
+  print_date: string | null;
+  epub_date: string | null;
+  available_from: string | null;
+  doi: string | null;
+  pmc: string | null;
+  pub_types: string[];
+  trial_ids: string[];
+  url: string;
+}
+
+export interface SearchDoc {
+  id: string;
+  type: string;
+  drug?: string | null;
+  drugs?: string[];
+  title: string;
+  subtitle?: string;
+  facets: Facets | null;
+  requires?: string;
+  headline?: string;
+  statement?: string;
+  trials?: string[];
+  href: string;
+  external?: boolean;
+  status?: string;
+  us_sites?: boolean;
+  has_results?: boolean;
+  evidence?: string;
+  keywords: string[];
+  updated?: string | null;
+  pmid?: string;
+}
+
+export interface FeedItem {
+  kind: string;
+  id: string;
+  title: string;
+  date: string;
+  meta: string;
+  url: string;
+  internal?: boolean;
+  drug?: string;
+  why: string;
+  source: string;
+}
+
+export interface SourceInfo {
+  id: string;
+  name: string;
+  publisher: string;
+  access_class: string;
+  trust_tier: number;
+  trust_label: string;
+  method: string;
+  base_urls: string[];
+  terms: string;
+  terms_status: string;
+  cadence: string;
+  playbook: string;
+  active: boolean;
+  documents: number;
+  bytes: number;
+  last_retrieved: string | null;
+  claims: number;
+  playbook_md: string | null;
+}
+
+export interface Conflict {
+  id: string;
+  group: string;
+  cutoff: string;
+  severity: string;
+  status: string;
+  fields: string[];
+  values: Record<string, string[]>;
+  claims: { id: string; source: string; doc: string; quote: string }[];
+  displayed_claim: string;
+  rule: string;
+  note: string;
+  reviewer_queue: string;
+}
+
+export interface Quality {
+  generated_at: string;
+  claims_total: number;
+  claims_passed: number;
+  verifier_pass_rate: number;
+  citation_coverage: number;
+  archive_documents: number;
+  archive_integrity_failures: string[];
+  documents_by_source: Record<string, number>;
+  claims_by_source: Record<string, number>;
+  claims_by_status: Record<string, number>;
+  claims_by_kind: Record<string, number>;
+  corroborated_claims: number;
+  max_validation_count: number;
+  conflicts_open: number;
+  conflicts_high: number;
+  context_records: number;
+  freshness_hours_median: number;
+  freshness_hours_max: number;
+  last_ingestion_run: { run_id: string; status: string; duration_s: number; per_source: Record<string, Record<string, number>> };
+  ingestion_failures: { id: string; url?: string; error: string }[];
+  failed_claims: unknown[];
+}
+
+export interface VaultField {
+  field?: string;
+  test?: string;
+  site?: string;
+  term?: string;
+  value?: string | null;
+  result?: string | null;
+  status: string;
+  note?: string;
+  matters_for?: string;
+  evidence_claim?: string;
+  timepoint?: string;
+  subtype?: string;
+}
+
+export interface Treatment {
+  line: number;
+  decision_point: string;
+  drug: string;
+  display: string;
+  regimen: string;
+  start: string;
+  stop: string;
+  intent: string;
+  best_response: string;
+  stop_reason: string;
+  status: string;
+}
+
+export interface Vault {
+  tenant: { id: string; type: string; owner_display: string; isolation: string; key_ref: string; consent: { recorded_at: string; policy_version: string; statement: string }; virtual_patient_limit: number };
+  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; status: string; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
+  core: Record<string, VaultField[]>;
+  oncology: { diagnosis: VaultField[]; biomarkers: VaultField[]; metastatic_sites: VaultField[]; treatments: Treatment[]; adverse_events: VaultField[]; care_context: VaultField[] };
+  decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet: string; chosen_drug: string; facets: string[] }[];
+  audit_log: { at: string; actor: string; action: string; detail: string }[];
+}
+
+export interface ReviewCell {
+  claim?: string;
+  selector?: string | null;
+  fmt?: string;
+  available_then?: boolean;
+  available_from?: string | null;
+  note?: string | null;
+  missing?: string;
+}
+
+export interface ReviewOption {
+  id: string;
+  name: string;
+  category: string;
+  chosen?: boolean;
+  page?: string;
+  trial?: string;
+  evidence_then: string[];
+  evidence_later: string[];
+  approvals?: { approval: string; date: string; in_force: boolean; claim: string | null; statement: string | null }[];
+  window?: { status: string; text: string; registry_status_today: string; start: string; primary_completion: string; countries: string[]; us_sites: boolean; sites: number };
+  eligibility?: { claim: string; criterion: string; list: string; result: string; why: string }[];
+  availability?: string;
+  cells: Record<string, ReviewCell>;
+}
+
+export interface Review {
+  id: string;
+  title: string;
+  summary: string;
+  evidence_date: string;
+  evidence_date_label: string;
+  age_at_decision: string;
+  question: string;
+  facets: string[];
+  line_facet: string;
+  chosen_drug: string;
+  metrics: { id: string; label: string; aid: string | null }[];
+  options: ReviewOption[];
+  bullets: string[];
+  known_today: { claim: string; why: string; available_from: string }[];
+  missing_data: { field: string; group: string; status: string; why: string | null; claim: string | null }[];
+  questions: string[];
+  framing: string;
+}
+
+export interface AppData {
+  claims: Record<string, Claim>;
+  claimList: Claim[];
+  drugs: Record<string, Drug>;
+  trials: Record<string, Trial>;
+  publications: Record<string, Publication>;
+  index: SearchDoc[];
+  feed: { generated_at: string; items: FeedItem[]; trials_total: number };
+  sources: SourceInfo[];
+  ingestion: { runs: { run_id: string; started_at: string; finished_at: string; duration_s: number; mode: string; status: string; per_source: Record<string, Record<string, number>>; failures: { id: string; url?: string; error: string }[] }[]; documents: { id: string; source: string; url: string; retrieved_at: string; sha256: string; bytes: number; path: string; content_type: string; original_sha256?: string; approval_date?: string }[] };
+  quality: Quality;
+  conflicts: { conflicts: Conflict[]; context: { group: string; claims: string[]; cutoffs: string[]; decision: string }[] };
+  classAlk: { id: string; name: string; hierarchy: string[]; drugs: string[]; comparator_note: string; rows: { label: string; aid: string | null; fmt?: string; cells: Record<string, string | string[]>; note?: string; unit?: string }[] };
+  app: {
+    user: User;
+    community: Post[];
+    support: { name: string; publisher: string; url: string }[];
+    learning_aids: Record<string, { term: string; text: string }>;
+    built_at: string;
+    repo: string;
+  };
+  vault: Vault;
+  reviews: { patient: string; generated_at: string; generator: string; decision_points: Review[] };
+}
+
+export interface User {
+  display_name: string;
+  handle: string;
+  initials: string;
+  role: string;
+  role_status: string;
+  vocabulary: string;
+  view: string;
+  member_since: string;
+  consent: { choice: string; recorded_at: string; policy_version: string };
+  credits: { promotional: { amount: number; status: string; reason: string; release_after: string; checks: string[][]; released_at: string }; purchased: { amount: number }; balance: number };
+  saved_hierarchies: { id: string; name: string; path: string[]; query: string; alerts: boolean }[];
+  history: { q: string; at: string; patient?: string }[];
+  following: string[];
+}
+
+export interface Post {
+  id: string;
+  author: string;
+  role: string;
+  space: string;
+  title: string;
+  body: string;
+  cites: string[];
+  upvotes: number;
+  comments: number;
+  age: string;
+  rewards: Record<string, number>;
+  sensitive?: boolean;
+  unsourced?: boolean;
+  moderation?: string;
+}
