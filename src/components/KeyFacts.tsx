@@ -1,0 +1,51 @@
+import { Activity, CircleDollarSign, Clock, OctagonX, Pill, Shuffle, Stethoscope, TriangleAlert } from "lucide-react";
+import type { Drug, KeyFact } from "../lib/types";
+import { TemplateText } from "./evidence";
+
+export const KEY_FACT_LABEL: Record<KeyFact, string> = {
+  efficacy: "How well it works",
+  side_effects: "Side effects",
+  dosage: "Dose",
+  interactions: "Interactions",
+  duration: "How long",
+  stop: "When it's stopped",
+  follow_up: "Follow-up tests",
+  cost: "Cost",
+};
+
+const ICON: Record<KeyFact, typeof Activity> = {
+  efficacy: Activity,
+  side_effects: TriangleAlert,
+  dosage: Pill,
+  interactions: Shuffle,
+  duration: Clock,
+  stop: OctagonX,
+  follow_up: Stethoscope,
+  cost: CircleDollarSign,
+};
+
+export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string>> {
+  return drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {});
+}
+
+export function KeyFacts({ drug }: { drug: Drug }) {
+  const facts = keyFactsOf(drug);
+  const keys = (Object.keys(KEY_FACT_LABEL) as KeyFact[]).filter((k) => facts[k]);
+  return (
+    <dl className="divide-y divide-line dark:divide-slate-800">
+      {keys.map((k) => {
+        const Icon = ICON[k];
+        return (
+          <div key={k} className="grid gap-1 py-2 sm:grid-cols-[150px_1fr] sm:gap-3">
+            <dt className="flex items-start gap-1.5 pt-0.5 text-xs font-semibold text-slate-500">
+              <Icon className="mt-px h-3.5 w-3.5 shrink-0" /> {KEY_FACT_LABEL[k]}
+            </dt>
+            <dd className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              <TemplateText t={facts[k]!} citeOnce />
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}

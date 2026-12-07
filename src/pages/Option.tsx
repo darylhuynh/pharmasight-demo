@@ -4,6 +4,7 @@ import { useData } from "../lib/data";
 import { CitationScope, monthLabel } from "../lib/claims";
 import { Banner, Main, SideCard } from "../components/Shell";
 import { ClaimCard, References, TemplateText } from "../components/evidence";
+import { KeyFacts } from "../components/KeyFacts";
 import { Disclaimer, Notice } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -54,9 +55,15 @@ export function OptionPage() {
           </>
         }
       >
-        <p className="mt-2 text-base leading-relaxed">
-          <TemplateText t={o.plain!} />
-        </p>
+        {o.key_facts ? (
+          <div className="mt-1">
+            <KeyFacts drug={o} />
+          </div>
+        ) : (
+          <p className="mt-2 text-base leading-relaxed">
+            <TemplateText t={o.plain!} />
+          </p>
+        )}
         {id === "palliative" && (
           <div className="mt-3">
             <Notice tone="emerald" title="Palliative care is not only end-of-life care.">

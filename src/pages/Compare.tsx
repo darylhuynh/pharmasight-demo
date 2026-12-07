@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, GitCompare, TriangleAlert } from "lucide-react";
+import { Bookmark, BookmarkCheck, GitCompare, TriangleAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, fmtValue, pick } from "../lib/claims";
-import { Banner, Main, SideCard } from "../components/Shell";
+import { Banner, COMPARE_ALK_ID, Main, SideCard } from "../components/Shell";
 import { Cite, References } from "../components/evidence";
 import { Aid, Disclaimer, Notice, useToast } from "../components/ui";
 import { trialLabel } from "./Trial";
@@ -16,6 +16,7 @@ export function ComparePage() {
   const prefs = usePrefs();
   const toast = useToast();
   const clinical = prefs.view === "clinical";
+  const saved = prefs.saved.includes(COMPARE_ALK_ID);
   const [note, setNote] = useState(() => localStorage.getItem(NOTE_KEY) ?? "");
   useEffect(() => {
     localStorage.setItem(NOTE_KEY, note);
@@ -68,8 +69,14 @@ export function ComparePage() {
         title={classAlk.name}
         subtitle="Side-by-side, from each drug's main trial"
         actions={
-          <button onClick={() => toast("Saved to your reading list")} className="btn-primary">
-            <Bookmark className="h-4 w-4" /> Save
+          <button
+            onClick={() => {
+              prefs.toggleSaved(COMPARE_ALK_ID);
+              toast(saved ? "Removed from Saved" : "Saved. Find it under Saved in the menu.");
+            }}
+            className={saved ? "btn-outline" : "btn-primary"}
+          >
+            {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />} {saved ? "Saved" : "Save"}
           </button>
         }
       />

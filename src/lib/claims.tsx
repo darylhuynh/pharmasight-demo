@@ -44,6 +44,8 @@ export function fmtValue(value: string, ci: (string | null)[] | null, fmt: strin
       return ci && ci[0] != null ? `${value} (95% CI ${ci[0]} to ${ci[1]})` : value;
     case "ci":
       return ci ? `${ci[0]} to ${ci[1]}` : "";
+    case "usd":
+      return `$${Math.round(parseFloat(value)).toLocaleString("en-US")}`;
     default:
       return value;
   }

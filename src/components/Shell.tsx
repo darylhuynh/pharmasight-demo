@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, ChevronDown, Database, GitCompare, Home, Lock, Menu, Moon, Plus, Search, Settings, Sun, Type, Users, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Plus, Search, Settings, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { usePatients } from "../lib/patients";
@@ -94,10 +94,31 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+export const COMPARE_ALK_ID = "compare-alk-inhibitors";
+
+// Things the user saved with a Save button, resolved to a label and a link.
+function useSavedItems(): { id: string; label: string; to?: string; href?: string }[] {
+  const { drugs, trials, index, feed } = useData();
+  const prefs = usePrefs();
+  return prefs.saved.flatMap((id) => {
+    if (id === COMPARE_ALK_ID) return [{ id, label: "Compare ALK inhibitors", to: "/compare/alk-inhibitors" }];
+    const d = drugs[id];
+    if (d) return [{ id, label: d.brand ? `${d.name} (${d.brand})` : d.name, to: d.option ? `/option/${id}` : `/drug/${id}` }];
+    const t = trials[id];
+    if (t) return [{ id, label: t.acronym ?? t.plain_title, to: `/trial/${id}` }];
+    const doc = index.find((x) => x.id === id);
+    if (doc) return [doc.external ? { id, label: doc.title, href: doc.href } : { id, label: doc.title, to: doc.href }];
+    const f = feed.items.find((x) => x.id === id);
+    if (f) return [{ id, label: f.title, href: f.url }];
+    return [];
+  });
+}
+
 function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
   const { app } = useData();
   const prefs = usePrefs();
   const { patients } = usePatients();
+  const saved = useSavedItems();
   return (
     <nav aria-label="Main" className="flex h-full flex-col overflow-y-auto px-3 py-3 scrollbar-thin" onClick={onNavigate}>
       <div className="pb-2">
@@ -110,9 +131,6 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/community" icon={Users}>
           Community
         </NavItem>
-        <NavItem to="/compare/alk-inhibitors" icon={GitCompare}>
-          Compare ALK inhibitors
-        </NavItem>
       </div>
       <Section title="My patients">
         {patients.map((pt) => (
@@ -124,13 +142,26 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
           Add a patient
         </NavItem>
       </Section>
-      <Section title="Saved topics">
+      <Section title="Saved">
         {app.user.saved_hierarchies.map((s) => (
-          <Link key={s.id} to={`/search?q=${encodeURIComponent(s.query)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+          <Link key={s.id} to={`/search?q=${encodeURIComponent(s.query)}`} title="Saved topic" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
             <Bookmark className="h-5 w-5 shrink-0 stroke-[1.6]" />
             <span className="truncate">{s.name}</span>
           </Link>
         ))}
+        {saved.map((s) =>
+          s.to ? (
+            <Link key={s.id} to={s.to} title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+              <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
+              <span className="truncate">{s.label}</span>
+            </Link>
+          ) : (
+            <a key={s.id} href={s.href} target="_blank" rel="noreferrer" title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+              <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
+              <span className="truncate">{s.label}</span>
+            </a>
+          ),
+        )}
       </Section>
       {prefs.history.length > 0 && (
         <Section title="Recent">

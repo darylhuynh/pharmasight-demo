@@ -10,7 +10,7 @@ The demo follows the caregiver persona: Irene Au, signed in, researching her mot
 
 ## What is real
 
-Every clinical number on screen was collected from official sources (ClinicalTrials.gov, FDA labels and approval letters via openFDA and Drugs@FDA, and PubMed), archived with a SHA-256 hash, and re-verified against that archive before publishing. Each number opens an evidence drawer with the verbatim source passage and a link to the original.
+Every clinical number on screen was collected from official sources (ClinicalTrials.gov, FDA labels, approval letters, and reviews via openFDA and Drugs@FDA, PubMed, and CMS Medicare spending data), archived with a SHA-256 hash, and re-verified against that archive before publishing. Each number opens an evidence drawer with the verbatim source passage and a link to the original.
 
 What is simulated: there is no backend. Sign-in, search history, consent, virtual patients you add or edit, and comments are saved in your browser. Community posts and comments are fictional. The virtual patient "Mom" uses approximate month-and-year dates and no direct identifiers, and is loaded from a static file only for this demo.
 
@@ -37,6 +37,6 @@ npm run dev
 
 ## Data sources and terms
 
-- ClinicalTrials.gov, openFDA, Drugs@FDA, and FDA documents are U.S. government works in the public domain.
+- ClinicalTrials.gov, openFDA, Drugs@FDA, FDA documents, and CMS data are U.S. government works in the public domain.
 - PubMed abstracts are not republished; the site shows short quoted facts with citations and links to PubMed.
 - AI-training crawlers are opted out through `robots.txt`, `noai` meta tags, and a TDM reservation.

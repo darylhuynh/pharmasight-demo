@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Bookmark, BookmarkCheck, ChevronDown, ChevronUp, Lock, Plus, Search as SearchIcon, Sparkles, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
+import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Sparkles, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, searchFacets, usePatients } from "../lib/patients";
@@ -12,6 +12,8 @@ import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, MatchReasons, References, TemplateText } from "../components/evidence";
 import { Badge, cx, Disclaimer, MatchPill, TYPE_INFO, useToast } from "../components/ui";
+import { KeyFacts } from "../components/KeyFacts";
+import { SearchWithin } from "../components/SearchWithin";
 
 const TABS = [
   { id: "all", label: "All", types: [] as string[] },
@@ -35,6 +37,7 @@ const LINE: Record<string, string> = { "first-line": "as a first treatment", "af
 
 function understood(f: QueryFacets): string {
   const bits = [f.biomarker ? BIO[f.biomarker] : "", f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease ? "lung cancer" : ""].filter(Boolean);
+  if (!bits.length && !f.stage && !f.line && !f.brain) return "Showing evidence across all cancer types in the sources collected so far (mostly lung cancer with ALK or HER2 changes).";
   let s = bits.length ? `Evidence for ${bits.join(" ")}` : "Evidence";
   if (f.stage === "metastatic") s += " that has spread";
   if (f.line) s += `, ${LINE[f.line]}`;
@@ -42,16 +45,15 @@ function understood(f: QueryFacets): string {
   return s + ".";
 }
 
-function ResultPost({ r, q }: { r: Result; q: string }) {
-  const { drugs } = useData();
+function ResultPost({ r }: { r: Result }) {
   const prefs = usePrefs();
   const toast = useToast();
   const [why, setWhy] = useState(false);
+  const [within, setWithin] = useState(false);
   const d = r.doc;
   const capped = r.m.excludedReasons.length > 0;
   const saved = prefs.saved.includes(d.id);
   const [av, tone] = AVATAR[d.type] ?? ["?", "brand"];
-  const drug = d.drug ? drugs[d.drug] : null;
   return (
     <PostCard
       dim={capped}
@@ -100,11 +102,9 @@ function ResultPost({ r, q }: { r: Result; q: string }) {
               {saved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />} {saved ? "Saved" : "Save"}
             </button>
           )}
-          {drug && (
-            <Link to={`/search?q=${encodeURIComponent(`${q} ${drug.name}`)}`} className="action">
-              <SearchIcon className="h-3.5 w-3.5" /> Search within
-            </Link>
-          )}
+          <button onClick={() => setWithin(!within)} className={cx("action", within && "!bg-slate-200 dark:!bg-slate-700")} aria-expanded={within}>
+            <SearchIcon className="h-3.5 w-3.5" /> Search within
+          </button>
           <span className="ml-auto flex items-center gap-0.5 text-xs text-slate-400">
             Good match?
             {(["up", "down"] as const).map((v) => (
@@ -129,61 +129,86 @@ function ResultPost({ r, q }: { r: Result; q: string }) {
           <MatchReasons m={r.m} />
         </div>
       )}
+      {within && <SearchWithin doc={d} onClose={() => setWithin(false)} />}
     </PostCard>
   );
 }
 
-function Bar({ label, n, total, tone = "bg-brand-500" }: { label: string; n: number; total: number; tone?: string }) {
+type Quality = "strong" | "good" | "weak" | "none";
+interface Filters {
+  quality?: Quality;
+  phase3?: boolean;
+  recruiting?: boolean;
+  us?: boolean;
+}
+const QUALITY_LABEL: Record<Quality, string> = { strong: "Strong matches (85%+)", good: "Good matches (60–84%)", weak: "Weak matches", none: "Not a match" };
+const TREAT_TYPES = ["treatment", "supportive-care", "local-treatment"];
+
+function qualityOf(r: Result): Quality {
+  if (r.m.excludedReasons.length) return "none";
+  return r.m.pct >= 85 ? "strong" : r.m.pct >= 60 ? "good" : "weak";
+}
+
+function Bar({ label, n, total, tone = "bg-brand-500", active, onClick }: { label: string; n: number; total: number; tone?: string; active?: boolean; onClick: () => void }) {
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <button onClick={onClick} disabled={!n && !active} aria-pressed={active} className={cx("flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition hover:bg-white disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent dark:hover:bg-slate-800", active && "bg-white font-semibold ring-1 ring-brand-400 dark:bg-slate-800")}>
       <span className="w-28 shrink-0 text-slate-600 dark:text-slate-400">{label}</span>
       <span className="h-2 flex-1 overflow-hidden rounded-full bg-white dark:bg-slate-800">
         <span className={cx("block h-full rounded-full", tone)} style={{ width: `${total ? (100 * n) / total : 0}%` }} />
       </span>
       <span className="w-6 text-right font-semibold tabular-nums">{n}</span>
-    </div>
+    </button>
   );
 }
 
-function Findings({ results }: { results: Result[] }) {
+function Findings({ results, tab, filters, setTab, setFilters }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void }) {
   const { trials, publications, feed } = useData();
   const total = results.length;
-  const capped = results.filter((r) => r.m.excludedReasons.length > 0).length;
-  const strong = results.filter((r) => !r.m.excludedReasons.length && r.m.pct >= 85).length;
-  const good = results.filter((r) => !r.m.excludedReasons.length && r.m.pct >= 60 && r.m.pct < 85).length;
-  const weak = total - capped - strong - good;
-  const byType = TABS.slice(1).map((t) => ({ label: t.label, n: results.filter((r) => t.types.includes(r.doc.type)).length }));
+  const q = (k: Quality) => results.filter((r) => qualityOf(r) === k).length;
+  const byType = TABS.slice(1).map((t) => ({ id: t.id, label: t.label, n: results.filter((r) => t.types.includes(r.doc.type)).length }));
   const trialRes = results.filter((r) => r.doc.type === "trial");
-  const phase3 = trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3")).length;
-  const recruiting = trialRes.filter((r) => r.doc.status === "RECRUITING").length;
-  const us = trialRes.filter((r) => r.doc.us_sites).length;
+  const stats: [keyof Filters, string, number][] = [
+    ["phase3", "Phase 3", trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3")).length],
+    ["recruiting", "Recruiting", trialRes.filter((r) => r.doc.status === "RECRUITING").length],
+    ["us", "US sites", trialRes.filter((r) => r.doc.us_sites).length],
+  ];
   const dates = results.map((r) => (r.doc.pmid ? publications[r.doc.pmid]?.available_from : r.doc.updated)).filter(Boolean).sort() as string[];
+  const setQuality = (k: Quality) => setFilters({ ...filters, quality: filters.quality === k ? undefined : k });
   return (
     <SideCard title="What we found">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
-      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, and PubMed</div>
-      <div className="label mt-4 mb-1.5">How well they match</div>
-      <div className="space-y-1.5">
-        <Bar label="Strong (85%+)" n={strong} total={total} tone="bg-emerald-500" />
-        <Bar label="Good (60–84%)" n={good} total={total} />
-        <Bar label="Weak" n={weak} total={total} tone="bg-slate-400" />
-        <Bar label="Not a match" n={capped} total={total} tone="bg-rose-400" />
+      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Click a row to filter.</div>
+      <div className="label mt-4 mb-1">How well they match</div>
+      <div className="space-y-0.5">
+        <Bar label="Strong (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
+        <Bar label="Good (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
+        <Bar label="Weak" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
+        <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
       </div>
-      <div className="label mt-4 mb-1.5">By type</div>
-      <div className="space-y-1.5">{byType.map((t) => <Bar key={t.label} label={t.label} n={t.n} total={total} tone="bg-slate-500" />)}</div>
-      <div className="label mt-4 mb-1.5">Clinical trials</div>
-      <dl className="grid grid-cols-3 gap-2 text-center">
-        {[
-          ["Phase 3", phase3],
-          ["Recruiting", recruiting],
-          ["US sites", us],
-        ].map(([l, v]) => (
-          <div key={l as string} className="rounded-lg bg-white py-2 dark:bg-slate-800">
-            <dt className="text-lg font-bold">{v as number}</dt>
-            <dd className="text-[11px] text-slate-500">{l as string}</dd>
-          </div>
+      <div className="label mt-4 mb-1">By type</div>
+      <div className="space-y-0.5">
+        {byType.map((t) => (
+          <Bar key={t.id} label={t.label} n={t.n} total={total} tone="bg-slate-500" active={tab === t.id} onClick={() => setTab(tab === t.id ? "all" : t.id)} />
         ))}
-      </dl>
+      </div>
+      <div className="label mt-4 mb-1.5">Clinical trials</div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        {stats.map(([k, l, v]) => (
+          <button
+            key={k}
+            disabled={!v}
+            aria-pressed={!!filters[k]}
+            onClick={() => {
+              setTab("trial");
+              setFilters({ ...filters, quality: undefined, [k]: !filters[k] });
+            }}
+            className={cx("rounded-lg bg-white py-2 transition hover:ring-1 hover:ring-brand-300 disabled:opacity-50 dark:bg-slate-800", filters[k] && "ring-2 ring-brand-500")}
+          >
+            <span className="block text-lg font-bold">{v}</span>
+            <span className="block text-[11px] text-slate-500">{l}</span>
+          </button>
+        ))}
+      </div>
       {dates.length > 0 && (
         <>
           <div className="label mt-4 mb-1">Evidence dates</div>
@@ -197,32 +222,160 @@ function Findings({ results }: { results: Result[] }) {
   );
 }
 
-function Summary({ results, facets }: { results: Result[]; facets: QueryFacets }) {
+function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pill; title: string; n: number; onOpen: () => void; children: ReactNode }) {
+  return (
+    <div>
+      <button onClick={onOpen} className="group flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-900 dark:hover:text-white">
+        <Icon className="h-3.5 w-3.5" /> {title} <span className="rounded-full bg-soft px-1.5 font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">{n}</span>
+        <ChevronRight className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100" />
+      </button>
+      <div className="mt-1 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{children}</div>
+    </div>
+  );
+}
+
+function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void }) {
+  const { drugs, trials, publications, app } = useData();
   const [qs, setQs] = useState(false);
-  const treat = results.filter((r) => ["treatment", "supportive-care", "local-treatment"].includes(r.doc.type));
-  const top = treat.filter((r) => r.m.pct >= 60 && !r.m.excludedReasons.length).slice(0, 2);
-  const capped = treat.find((r) => r.m.breakdown.some((b) => b.excluded && b.claim));
+  const [pick, setPick] = useState<string | null>(null);
+  const ok = results.filter((r) => !r.m.excludedReasons.length);
+  const count = (types: string[]) => results.filter((r) => types.includes(r.doc.type)).length;
+  const seen = new Set<string>();
+  const treat: Result[] = [];
+  for (const r of ok) {
+    const id = r.doc.drug;
+    if (TREAT_TYPES.includes(r.doc.type) && id && drugs[id] && !seen.has(id)) {
+      seen.add(id);
+      treat.push(r);
+    }
+  }
+  const selected = treat.find((r) => r.doc.drug === pick) ?? treat[0];
+  const drug = selected ? drugs[selected.doc.drug!] : null;
+  const trialRes = ok.filter((r) => r.doc.type === "trial");
+  const recruiting = trialRes.filter((r) => r.doc.status === "RECRUITING");
+  const phase3 = trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3"));
+  const usSites = trialRes.filter((r) => r.doc.us_sites);
+  const bestTrial = recruiting[0] ?? trialRes[0];
+  const pubs = ok.filter((r) => r.doc.type === "publication").sort((a, b) => (publications[b.doc.pmid!]?.available_from ?? "").localeCompare(publications[a.doc.pmid!]?.available_from ?? ""));
+  const fda = ok.filter((r) => r.doc.type === "regulatory").sort((a, b) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
+  const posts = ok.map((r) => (r.doc.type === "community" ? app.community.find((p) => p.id === r.doc.id) : undefined)).filter((p): p is NonNullable<typeof p> => !!p).sort((a, b) => b.comments - a.comments);
+  const capped = results.find((r) => TREAT_TYPES.includes(r.doc.type) && r.m.breakdown.some((b) => b.excluded && b.claim));
+  const nums: [string, number, string][] = [
+    ["treatment", count(TREAT_TYPES), "treatments"],
+    ["trial", count(["trial"]), "trials"],
+    ["publication", count(["publication"]), "publications"],
+    ["regulatory", count(["regulatory"]), "FDA updates"],
+    ["community", count(["community"]), "community posts"],
+  ];
   return (
     <section className="mb-3 rounded-2xl border border-line p-4 dark:border-slate-800">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
         <Sparkles className="h-3.5 w-3.5 text-ai-500" /> Summary
       </div>
-      <ul className="space-y-1.5 text-sm leading-relaxed">
-        <li>{understood(facets)}</li>
-        {top.map((r) => (
-          <li key={r.doc.id}>
-            <strong className="font-semibold">{r.doc.title}:</strong> <TemplateText t={(r.doc.headline ?? "").replace(/\.\s*$/, "")} />.
-          </li>
+      <p className="text-sm leading-relaxed">
+        {understood(facets)} We found{" "}
+        {nums.map(([id, n, label], i) => (
+          <span key={id}>
+            {i > 0 && (i === nums.length - 1 ? ", and " : ", ")}
+            <button onClick={() => onTab(id)} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+              {n} {label}
+            </button>
+          </span>
         ))}
-        {capped && (
-          <li>
-            <strong className="font-semibold">{capped.doc.title}</strong> is lower: {capped.m.breakdown.find((b) => b.excluded && b.claim)!.reason?.toLowerCase()}
-            <Cite id={capped.m.breakdown.find((b) => b.excluded && b.claim)!.claim!} />.
-          </li>
+        .
+      </p>
+      {!facets.disease && !facets.biomarker && <p className="mt-1 text-xs text-slate-500">Add a cancer type, test result, or past treatment to narrow this down.</p>}
+
+      {drug && (
+        <div className="mt-4">
+          <SumBlock icon={Pill} title="Treatments" n={count(TREAT_TYPES)} onOpen={() => onTab("treatment")}>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {treat.slice(0, 6).map((r) => (
+                <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
+                  {drugs[r.doc.drug!].name} <span className="font-normal opacity-70">{r.m.pct}%</span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 rounded-xl bg-soft px-3 py-2 dark:bg-slate-900">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
+                <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}`} className="font-semibold text-slate-900 hover:underline dark:text-white">
+                  {drug.name}
+                  {drug.brand ? ` (${drug.brand})` : ""}
+                </Link>
+                <span className="text-xs text-slate-500">{selected.doc.subtitle}</span>
+              </div>
+              <KeyFacts drug={drug} />
+              <div className="flex flex-wrap gap-x-4 gap-y-1 pb-1 text-xs font-semibold">
+                <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}?tab=results`} className="text-brand-700 hover:underline dark:text-brand-300">
+                  Full trial results →
+                </Link>
+                {(drug.class_id === "alk-inhibitors" || drug.id === "brigatinib") && (
+                  <Link to="/compare/alk-inhibitors" className="text-brand-700 hover:underline dark:text-brand-300">
+                    Compare ALK inhibitors →
+                  </Link>
+                )}
+              </div>
+            </div>
+            {capped && (
+              <p className="mt-2 text-xs text-slate-500">
+                {capped.doc.title} ranks lower: {capped.m.breakdown.find((b) => b.excluded && b.claim)!.reason?.toLowerCase()}
+                <Cite id={capped.m.breakdown.find((b) => b.excluded && b.claim)!.claim!} />.
+              </p>
+            )}
+          </SumBlock>
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        {trialRes.length > 0 && (
+          <SumBlock icon={FlaskConical} title="Clinical trials" n={count(["trial"])} onOpen={() => onTab("trial")}>
+            {recruiting.length} recruiting, {phase3.length} phase 3, {usSites.length} with US sites.
+            {bestTrial && (
+              <>
+                {" "}
+                Best match:{" "}
+                <Link to={bestTrial.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
+                  {bestTrial.doc.title}
+                </Link>{" "}
+                ({bestTrial.m.pct}%).
+              </>
+            )}
+            {facets.line === "after-lorlatinib" && <span className="block text-xs text-slate-500">No approved ALK pill has published results specifically after lorlatinib.</span>}
+          </SumBlock>
         )}
-        {facets.line === "after-lorlatinib" && <li>No approved ALK pill has published results specifically after lorlatinib; trials are listed below.</li>}
-      </ul>
-      <button onClick={() => setQs(!qs)} className="mt-2 flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
+        {pubs.length > 0 && (
+          <SumBlock icon={BookOpen} title="Publications" n={count(["publication"])} onOpen={() => onTab("publication")}>
+            Newest:{" "}
+            <a href={pubs[0].doc.href} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:underline dark:text-white">
+              {pubs[0].doc.title}
+            </a>{" "}
+            <span className="text-xs text-slate-500">
+              ({publications[pubs[0].doc.pmid!]?.journal}, {monthLabel(publications[pubs[0].doc.pmid!]?.available_from)})
+            </span>
+          </SumBlock>
+        )}
+        {fda.length > 0 && (
+          <SumBlock icon={Landmark} title="FDA updates" n={count(["regulatory"])} onOpen={() => onTab("regulatory")}>
+            Latest:{" "}
+            <Link to={fda[0].doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
+              {fda[0].doc.title}
+            </Link>{" "}
+            <span className="text-xs text-slate-500">({monthLabel(fda[0].doc.updated)})</span>
+            {fda[0].doc.statement && <span className="mt-0.5 line-clamp-2 block text-xs italic text-slate-500">“{fda[0].doc.statement}”</span>}
+          </SumBlock>
+        )}
+        {posts.length > 0 && (
+          <SumBlock icon={MessageSquare} title="Community" n={count(["community"])} onOpen={() => onTab("community")}>
+            Most discussed:{" "}
+            <Link to={`/community/${posts[0].id}`} className="font-medium text-slate-900 hover:underline dark:text-white">
+              {posts[0].title}
+            </Link>{" "}
+            <span className="text-xs text-slate-500">({posts[0].comments} comments)</span>
+          </SumBlock>
+        )}
+      </div>
+
+      <button onClick={() => setQs(!qs)} className="mt-4 flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
         Questions for your care team {qs ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
       {qs && (
@@ -233,6 +386,8 @@ function Summary({ results, facets }: { results: Result[]; facets: QueryFacets }
             </li>
           )}
           {facets.brain && <li>How will the brain metastases be monitored or treated?</li>}
+          {drug && <li>What follow-up tests will be needed on {drug.name}, and how often?</li>}
+          {drug?.key_facts?.cost && <li>What will {drug.name} cost us after insurance, and is there a patient assistance program?</li>}
           <li>What is the goal of the next treatment, and how will we know it is working?</li>
           <li>
             Should palliative care be part of the plan now? <Cite id="palliative-qol" />
@@ -265,10 +420,12 @@ export function SearchPage() {
   const [tab, setTab] = useState("all");
   const [sort, setSort] = useState<"best" | "newest">("best");
   const [showCapped, setShowCapped] = useState(false);
+  const [filters, setFilters] = useState<Filters>({});
 
   useEffect(() => {
     setFacets(initial);
     setEdited(false);
+    setFilters({});
     setTab(base?.intent === "trials" ? "trial" : "all");
   }, [initial, base]);
   useEffect(() => {
@@ -283,9 +440,23 @@ export function SearchPage() {
   const list = useMemo(() => {
     const types = TABS.find((t) => t.id === tab)!.types;
     let rs = types.length ? outcome.results.filter((r) => types.includes(r.doc.type)) : outcome.results;
+    if (filters.phase3) rs = rs.filter((r) => r.doc.type === "trial" && data.trials[r.doc.id]?.phases.includes("PHASE3"));
+    if (filters.recruiting) rs = rs.filter((r) => r.doc.status === "RECRUITING");
+    if (filters.us) rs = rs.filter((r) => r.doc.us_sites);
     if (sort === "newest") rs = [...rs].sort((a, b) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
+    if (filters.quality) return { ok: rs.filter((r) => qualityOf(r) === filters.quality), capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
-  }, [outcome, tab, sort]);
+  }, [outcome, tab, sort, filters, data.trials]);
+  const activeFilters: [keyof Filters, string][] = [
+    ...(filters.quality ? [["quality", QUALITY_LABEL[filters.quality]] as [keyof Filters, string]] : []),
+    ...(filters.phase3 ? [["phase3", "Phase 3"] as [keyof Filters, string]] : []),
+    ...(filters.recruiting ? [["recruiting", "Recruiting"] as [keyof Filters, string]] : []),
+    ...(filters.us ? [["us", "US sites"] as [keyof Filters, string]] : []),
+  ];
+  const changeTab = (t: string) => {
+    setTab(t);
+    if (t !== "trial" && t !== "all") setFilters({ quality: filters.quality });
+  };
 
   const remove = (f: FacetKey) => {
     const next = { ...facets };
@@ -329,7 +500,7 @@ export function SearchPage() {
                 )}
               </SideCard>
             )}
-            <Findings results={outcome.results} />
+            <Findings results={outcome.results} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} />
             <Disclaimer />
           </>
         }
@@ -363,7 +534,7 @@ export function SearchPage() {
           {TABS.map((t) => {
             const n = t.types.length ? outcome.results.filter((r) => t.types.includes(r.doc.type)).length : outcome.results.length;
             return (
-              <button key={t.id} onClick={() => setTab(t.id)} className={tab === t.id ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
+              <button key={t.id} onClick={() => changeTab(t.id)} className={tab === t.id ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
                 {t.label} <span className="text-slate-400">{n}</span>
               </button>
             );
@@ -400,10 +571,28 @@ export function SearchPage() {
             Compare ALK inhibitors side by side →
           </Link>
         )}
+        {activeFilters.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
+            <span className="flex items-center gap-1 text-xs text-slate-500">
+              <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length}:
+            </span>
+            {activeFilters.map(([k, label]) => (
+              <span key={k} className="chip border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                {label}
+                <button onClick={() => setFilters({ ...filters, [k]: undefined })} aria-label={`Remove filter ${label}`} className="rounded-full hover:bg-slate-200">
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button onClick={() => setFilters({})} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+              Clear
+            </button>
+          </div>
+        )}
         <div className="mt-3">
-          {tab === "all" && <Summary results={outcome.results} facets={facets} />}
+          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} />}
           {list.ok.map((r) => (
-            <ResultPost key={r.doc.id} r={r} q={q} />
+            <ResultPost key={r.doc.id} r={r} />
           ))}
           {list.ok.length === 0 && <p className="px-3 py-8 text-center text-sm text-slate-500">No matching results.</p>}
           {list.capped.length > 0 && (
@@ -411,7 +600,7 @@ export function SearchPage() {
               <button onClick={() => setShowCapped(!showCapped)} className="flex w-full items-center gap-1 px-3 py-2 text-sm font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400">
                 {showCapped ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />} Not a match for your search ({list.capped.length})
               </button>
-              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} q={q} />)}
+              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} />)}
             </div>
           )}
         </div>

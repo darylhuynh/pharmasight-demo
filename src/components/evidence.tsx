@@ -159,23 +159,26 @@ export function Cite({ id }: { id: string }) {
   );
 }
 
-export function TemplateText({ t, className }: { t: string; className?: string }) {
+// With citeOnce, a source behind several numbers is marked once, after its last number.
+export function TemplateText({ t, className, citeOnce }: { t: string; className?: string; citeOnce?: boolean }) {
   const { claims } = useData();
+  const parts = parseTemplate(t, claims);
+  const showCite = (i: number) => !citeOnce || !parts.slice(i + 1).some((q) => q.claimId === parts[i].claimId);
   return (
     <span className={className}>
-      {parseTemplate(t, claims).map((p, i) => {
+      {parts.map((p, i) => {
         if (p.kind === "text") return <span key={i}>{p.text}</span>;
-        if (p.kind === "cite") return <Cite key={i} id={p.claimId!} />;
+        if (p.kind === "cite") return showCite(i) ? <Cite key={i} id={p.claimId!} /> : null;
         if (p.kind === "quote")
           return (
             <span key={i}>
-              “{p.text}”<Cite id={p.claimId!} />
+              “{p.text}”{showCite(i) && <Cite id={p.claimId!} />}
             </span>
           );
         return (
           <span key={i} className="whitespace-nowrap">
             <strong className="font-semibold text-slate-900 dark:text-white">{p.text}</strong>
-            <Cite id={p.claimId!} />
+            {showCite(i) && <Cite id={p.claimId!} />}
           </span>
         );
       })}

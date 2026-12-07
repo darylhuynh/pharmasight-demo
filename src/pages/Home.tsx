@@ -59,7 +59,13 @@ function FeedPost({ item }: { item: FeedItem }) {
         </>
       }
     >
-      {item.kind === "trial_update" ? <span className="text-xs text-slate-500">{parts.slice(3).join(" · ") || parts[0]}</span> : <span className="line-clamp-2 text-xs text-slate-500">{item.meta}</span>}
+      {item.summary && (
+        <p className="line-clamp-3">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{item.summary_basis}:</span>
+          {item.summary}
+        </p>
+      )}
+      {(item.kind === "trial_update" || item.kind === "publication") && <span className="mt-0.5 block truncate text-xs text-slate-500">{item.kind === "trial_update" ? parts.slice(3).join(" · ") || parts[0] : item.meta}</span>}
     </PostCard>
   );
 }

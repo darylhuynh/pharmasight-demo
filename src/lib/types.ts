@@ -119,6 +119,8 @@ export interface Goal {
   claims: string[];
 }
 
+export type KeyFact = "efficacy" | "side_effects" | "dosage" | "interactions" | "duration" | "stop" | "follow_up" | "cost";
+
 export interface Drug {
   id: string;
   name: string;
@@ -147,6 +149,7 @@ export interface Drug {
   label?: { version: string; effective_date: string; set_id: string; dailymed_url: string; manufacturer: string; pharm_class_epc: string[]; pharm_class_moa: string[]; route: string[] };
   approvals?: Approval[];
   at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string }[];
+  key_facts?: Partial<Record<KeyFact, string>> | null;
   trial_results?: {
     trial: string;
     label: string;
@@ -257,6 +260,8 @@ export interface FeedItem {
   drug?: string;
   why: string;
   source: string;
+  summary?: string | null;
+  summary_basis?: string | null;
 }
 
 export interface SourceInfo {

@@ -8,7 +8,7 @@ export const TOUR_QUERY = "ALK+ NSCLC stage IV 63F Chinese progressed on alectin
 
 const STEPS: { route: string; title: string; body: string }[] = [
   { route: "/", title: "Irene's home feed", body: "New trials, papers, and FDA actions on the topics she follows. Her patients and saved topics are on the left." },
-  { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Search the way people talk", body: "Her words become editable filters. Each result shows how well it matches; the right side summarizes what was found." },
+  { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Search the way people talk", body: "Her words become editable filters. The summary covers treatments (dose, side effects, follow-up, cost), trials, papers, and FDA updates. Click the stats on the right to filter." },
   { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Edit a filter", body: "Remove “After alectinib” and alectinib moves from the “Not a match” list to the top. Click any [number] to see the source." },
   { route: "/drug/lorlatinib?tab=results", title: "Detailed trial results", body: "Pick a trial to see every reported outcome, results by sex, race, and age, and the data date." },
   { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages were enrolled, compared with Mom." },

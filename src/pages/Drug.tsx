@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Bookmark, ExternalLink, GitCompare, Pill, ShieldAlert } from "lucide-react";
+import { Bookmark, BookmarkCheck, ExternalLink, GitCompare, Pill, ShieldAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs, type Vocabulary } from "../lib/prefs";
 import { CitationScope, ciText, dayLabel, fmtValue, monthLabel, pick } from "../lib/claims";
@@ -9,6 +9,7 @@ import { searchFacets, usePatients } from "../lib/patients";
 import type { Claim, Drug, Trial } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Cite, IconArray, References, TemplateText } from "../components/evidence";
+import { KeyFacts } from "../components/KeyFacts";
 import { Aid, Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -494,6 +495,7 @@ export function DrugPage() {
   const drug = id ? drugs[id] : undefined;
   if (!drug || drug.option) return <NotFound />;
   const tab = (params.get("tab") as TabId) || "overview";
+  const saved = prefs.saved.includes(drug.id);
   const results = drug.trial_results ?? [];
   const trialId = params.get("trial") ?? results[0]?.trial;
   const tr = results.find((t) => t.trial === trialId) ?? results[0];
@@ -528,8 +530,8 @@ export function DrugPage() {
                 <GitCompare className="h-4 w-4" /> Compare
               </Link>
             )}
-            <button onClick={() => { prefs.toggleSaved(drug.id); toast("Saved"); }} className="btn-primary">
-              <Bookmark className="h-4 w-4" /> Save
+            <button onClick={() => { prefs.toggleSaved(drug.id); toast(saved ? "Removed from Saved" : "Saved. Find it under Saved in the menu."); }} className={saved ? "btn-outline" : "btn-primary"}>
+              {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />} {saved ? "Saved" : "Save"}
             </button>
           </>
         }
@@ -601,6 +603,12 @@ export function DrugPage() {
         {tab === "overview" && (
           <div className="space-y-5">
             <Glance drug={drug} />
+            {drug.key_facts && (
+              <div>
+                <h2 className="mb-1 text-base font-semibold">Key facts</h2>
+                <KeyFacts drug={drug} />
+              </div>
+            )}
             <div className="rounded-xl bg-soft p-4 dark:bg-slate-900">
               <IconArray value={icv} label={ic.label} />
               <div className="mt-1 text-right">
