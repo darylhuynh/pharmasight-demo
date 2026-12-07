@@ -4,9 +4,9 @@ import { Archive, ArrowRight, CircleCheck, Database, ExternalLink, FileSearch, G
 import { useData } from "../lib/data";
 import { CitationScope, dayLabel, sourceShort } from "../lib/claims";
 import { ARCHIVE_BASE } from "../lib/config";
-import { Page } from "../components/Layout";
+import { TabBar } from "../components/Shell";
 import { useEvidence } from "../components/evidence";
-import { Badge, cx, Notice, SectionTitle, Stat, Tabs } from "../components/ui";
+import { Badge, cx, Notice, SectionTitle, Stat } from "../components/ui";
 
 type Tab = "overview" | "pipeline" | "sources" | "ingestion" | "claims" | "conflicts";
 
@@ -29,7 +29,7 @@ export function DataPage() {
   }, [claimList, filter, status]);
 
   const stages = [
-    { name: "Fetch", detail: `${quality.archive_documents} documents from 6 official sources, identified user agent, polite rate limits`, icon: Database },
+    { name: "Fetch", detail: `${quality.archive_documents} documents from ${sources.filter((x) => x.active).length} official sources, identified user agent, polite rate limits`, icon: Database },
     { name: "Archive", detail: "Stored exactly as retrieved with URL, time, SHA-256, size (ING-06)", icon: Archive },
     { name: "Extract", detail: "Trials, label sections and tables, approval letters, abstracts", icon: FileSearch },
     { name: "Claims", detail: `${quality.claims_total} atomic claims, each tied to a source passage or JSON pointer`, icon: ScrollText },
@@ -40,7 +40,7 @@ export function DataPage() {
 
   return (
     <CitationScope>
-      <Page>
+      <div className="mx-auto max-w-[1120px] px-4 py-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <Badge tone="violet">Admin view · data steward and medical reviewer</Badge>
@@ -53,8 +53,7 @@ export function DataPage() {
             Last ingestion: {run?.status} in {run?.duration_s}s
           </div>
         </div>
-        <Tabs
-          className="mt-5"
+        <TabBar<Tab>
           value={tab}
           onChange={setTab}
           tabs={[
@@ -401,7 +400,7 @@ export function DataPage() {
             </div>
           </div>
         )}
-      </Page>
+      </div>
     </CitationScope>
   );
 }

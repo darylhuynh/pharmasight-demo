@@ -1,0 +1,278 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Bookmark, ChevronDown, Database, GitCompare, Home, Lock, Menu, Moon, Plus, Search, Settings, Sun, Type, Users, X } from "lucide-react";
+import { useData } from "../lib/data";
+import { usePrefs } from "../lib/prefs";
+import { usePatients } from "../lib/patients";
+import { cx, Popover } from "./ui";
+import { DemoTour } from "./DemoTour";
+
+export const SHOW_ADMIN = import.meta.env.VITE_SHOW_ADMIN === "true";
+
+export function Logo() {
+  return (
+    <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="Pharmasight home">
+      <img src="./favicon.svg" alt="" className="h-8 w-8" />
+      <span className="hidden text-lg font-bold tracking-tight text-slate-900 sm:inline dark:text-white">
+        pharma<span className="text-brand-600 dark:text-brand-400">sight</span>
+      </span>
+    </Link>
+  );
+}
+
+export function SearchBox({ initial = "" }: { initial?: string }) {
+  const [q, setQ] = useState(initial);
+  const nav = useNavigate();
+  useEffect(() => setQ(initial), [initial]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (q.trim()) nav(`/search?q=${encodeURIComponent(q.trim())}`);
+  };
+  return (
+    <form onSubmit={submit} role="search" className="relative w-full">
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Search treatments, trials, and results"
+        aria-label="Search"
+        className="w-full rounded-full bg-[#eaedef] py-2 pl-10 pr-4 text-sm text-slate-900 outline-none ring-brand-500 placeholder:text-slate-500 hover:bg-[#e2e7e9] focus:bg-white focus:ring-2 dark:bg-slate-800 dark:text-white"
+      />
+    </form>
+  );
+}
+
+function UserMenu() {
+  const { app } = useData();
+  const p = usePrefs();
+  return (
+    <Popover
+      align="right"
+      width="w-56"
+      trigger={(_, toggle) => (
+        <button onClick={toggle} aria-label="Account menu" className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-ai-500 text-xs font-bold text-white">
+          {app.user.initials}
+        </button>
+      )}
+    >
+      <span className="block font-semibold">{app.user.display_name}</span>
+      <span className="block text-xs text-slate-500">{app.user.role}</span>
+      <span className="mt-2 flex flex-col text-sm">
+        <Link to="/settings" className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <Settings className="h-4 w-4" /> Settings
+        </Link>
+        <button onClick={() => p.set("dark", !p.dark)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800">
+          {p.dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} {p.dark ? "Light mode" : "Dark mode"}
+        </button>
+        <button onClick={() => p.set("largeText", !p.largeText)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800">
+          <Type className="h-4 w-4" /> {p.largeText ? "Normal text" : "Larger text"}
+        </button>
+      </span>
+    </Popover>
+  );
+}
+
+function NavItem({ to, icon: Icon, children, end }: { to: string; icon: typeof Home; children: ReactNode; end?: boolean }) {
+  return (
+    <NavLink to={to} end={end} className={({ isActive }) => cx("flex items-center gap-3 rounded-lg px-4 py-2 text-sm transition", isActive ? "bg-[#eaedef] font-medium text-slate-900 dark:bg-slate-800 dark:text-white" : "text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900")}>
+      <Icon className="h-5 w-5 shrink-0 stroke-[1.6]" />
+      <span className="truncate">{children}</span>
+    </NavLink>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="border-t border-line py-2 dark:border-slate-800">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+        {title}
+        <ChevronDown className={cx("h-4 w-4 transition", !open && "-rotate-90")} />
+      </button>
+      {open && <div>{children}</div>}
+    </div>
+  );
+}
+
+function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
+  const { app } = useData();
+  const prefs = usePrefs();
+  const { patients } = usePatients();
+  return (
+    <nav aria-label="Main" className="flex h-full flex-col overflow-y-auto px-3 py-3 scrollbar-thin" onClick={onNavigate}>
+      <div className="pb-2">
+        <NavItem to="/" icon={Home} end>
+          Home
+        </NavItem>
+        <NavItem to="/patients" icon={Lock}>
+          My patients
+        </NavItem>
+        <NavItem to="/community" icon={Users}>
+          Community
+        </NavItem>
+        <NavItem to="/compare/alk-inhibitors" icon={GitCompare}>
+          Compare ALK inhibitors
+        </NavItem>
+      </div>
+      <Section title="My patients">
+        {patients.map((pt) => (
+          <NavItem key={pt.id} to={`/patients/${pt.id}`} icon={Lock}>
+            {pt.patient.nickname}
+          </NavItem>
+        ))}
+        <NavItem to="/patients/new" icon={Plus}>
+          Add a patient
+        </NavItem>
+      </Section>
+      <Section title="Saved topics">
+        {app.user.saved_hierarchies.map((s) => (
+          <Link key={s.id} to={`/search?q=${encodeURIComponent(s.query)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+            <Bookmark className="h-5 w-5 shrink-0 stroke-[1.6]" />
+            <span className="truncate">{s.name}</span>
+          </Link>
+        ))}
+      </Section>
+      {prefs.history.length > 0 && (
+        <Section title="Recent">
+          {prefs.history.slice(0, 5).map((h) => (
+            <Link key={h.at} to={`/search?q=${encodeURIComponent(h.q)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+              <Search className="h-5 w-5 shrink-0 stroke-[1.6]" />
+              <span className="truncate">{h.q}</span>
+            </Link>
+          ))}
+        </Section>
+      )}
+      {SHOW_ADMIN && (
+        <Section title="Internal">
+          <NavItem to="/admin/data" icon={Database}>
+            Data and sources (admin)
+          </NavItem>
+        </Section>
+      )}
+      <div className="mt-auto border-t border-line px-4 pt-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800">
+        For information only. Not a medical recommendation. In an emergency, call 911.
+      </div>
+    </nav>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const loc = useLocation();
+  const [drawer, setDrawer] = useState(false);
+  const q = new URLSearchParams(loc.search).get("q") ?? "";
+  useEffect(() => setDrawer(false), [loc.pathname, loc.search]);
+  return (
+    <div className="min-h-screen pb-14 lg:pb-0">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
+        Skip to content
+      </a>
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4 dark:border-slate-800 dark:bg-[#0b1416]">
+        <button onClick={() => setDrawer(true)} className="btn-ghost !p-2 lg:hidden" aria-label="Open menu">
+          <Menu className="h-5 w-5" />
+        </button>
+        <Logo />
+        <div className="mx-auto w-full max-w-xl">
+          <SearchBox initial={q} />
+        </div>
+        <UserMenu />
+      </header>
+      <div className="flex">
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 border-r border-line lg:block dark:border-slate-800">
+          <LeftNav />
+        </aside>
+        <main id="main" className="min-w-0 flex-1">
+          {children}
+        </main>
+      </div>
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div className="absolute inset-0 bg-slate-900/30" onClick={() => setDrawer(false)} />
+          <div className="animate-in absolute inset-y-0 left-0 w-72 bg-white shadow-pop dark:bg-[#0b1416]">
+            <div className="flex h-14 items-center justify-between border-b border-line px-4 dark:border-slate-800">
+              <Logo />
+              <button onClick={() => setDrawer(false)} className="btn-ghost !p-2" aria-label="Close menu">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="h-[calc(100%-3.5rem)]">
+              <LeftNav onNavigate={() => setDrawer(false)} />
+            </div>
+          </div>
+        </div>
+      )}
+      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-white lg:hidden dark:border-slate-800 dark:bg-[#0b1416]">
+        {[
+          { to: "/", label: "Home", icon: Home },
+          { to: "/patients", label: "Patients", icon: Lock },
+          { to: "/community", label: "Community", icon: Users },
+          { to: "/settings", label: "Settings", icon: Settings },
+        ].map((n) => (
+          <NavLink key={n.label} to={n.to} end={n.to === "/"} className={({ isActive }) => cx("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", isActive ? "text-brand-700 dark:text-brand-300" : "text-slate-500")}>
+            <n.icon className="h-5 w-5" />
+            {n.label}
+          </NavLink>
+        ))}
+      </nav>
+      <DemoTour />
+    </div>
+  );
+}
+
+// Center feed plus an optional right sidebar, like a subreddit page.
+export function Main({ children, right, header, narrow }: { children: ReactNode; right?: ReactNode; header?: ReactNode; narrow?: boolean }) {
+  return (
+    <div>
+      {header}
+      <div className={cx("mx-auto flex gap-6 px-4 py-4", narrow ? "max-w-3xl" : "max-w-[1120px]")}>
+        <div className="min-w-0 flex-1">{children}</div>
+        {right && <aside className="hidden w-80 shrink-0 space-y-4 xl:block">{right}</aside>}
+      </div>
+    </div>
+  );
+}
+
+// Community-style banner header used on treatment, trial, and patient pages.
+export function Banner({ title, subtitle, icon, actions, tone = "brand", children }: { title: ReactNode; subtitle?: ReactNode; icon: ReactNode; actions?: ReactNode; tone?: "brand" | "dark" | "rose" | "indigo"; children?: ReactNode }) {
+  const bg = { brand: "from-brand-600 to-brand-400", dark: "from-slate-800 to-slate-600", rose: "from-rose-600 to-rose-400", indigo: "from-indigo-600 to-indigo-400" }[tone];
+  return (
+    <div className="mx-auto max-w-[1120px] px-4 pt-4">
+      <div className={cx("h-20 rounded-xl bg-gradient-to-r", bg)} />
+      <div className="flex flex-wrap items-end justify-between gap-3 px-2 sm:px-4">
+        <div className="-mt-8 flex items-end gap-3">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-white bg-white text-brand-700 shadow-sm dark:border-[#0b1416] dark:bg-slate-900">{icon}</div>
+          <div className="pb-1">
+            <h1 className="text-2xl font-bold leading-tight text-slate-900 dark:text-white">{title}</h1>
+            {subtitle && <div className="text-sm text-slate-500">{subtitle}</div>}
+          </div>
+        </div>
+        {actions && <div className="flex gap-2 pb-1">{actions}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function TabBar<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-2 scrollbar-thin dark:border-slate-800">
+      {tabs.map((t) => (
+        <button key={t.id} onClick={() => onChange(t.id)} className={cx("relative whitespace-nowrap px-3 py-2.5 text-sm font-medium", value === t.id ? "text-slate-900 dark:text-white" : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200")}>
+          {t.label}
+          {value === t.id && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-brand-600" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SideCard({ title, children, action }: { title: ReactNode; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="side-card">
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h2>
+        {action}
+      </div>
+      <div className="text-sm text-slate-700 dark:text-slate-300">{children}</div>
+    </section>
+  );
+}

@@ -146,9 +146,3 @@ export function sourceShort(c: Claim): string {
   if (s.source_id === "pubmed") return s.title?.replace(/\.\s*$/, "") ?? "PubMed";
   return s.title ?? s.source_name;
 }
-
-export function statusLabel(c: Claim): { text: string; tone: "good" | "warn" | "neutral" } {
-  if (c.status === "conflicted") return { text: "Under review: sources disagree", tone: "warn" };
-  if (c.status === "corroborated") return { text: `Corroborated by ${c.validation_count} sources`, tone: "good" };
-  return { text: "Single source, verified", tone: "neutral" };
-}

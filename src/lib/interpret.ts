@@ -226,12 +226,3 @@ export function promptsFor(f: QueryFacets): Prompt[] {
   if (f.biomarker === "alk" && f.stage === "metastatic" && !f.line) prompts.push({ facet: "line", question: "Prior treatment?", options: [{ label: "None yet", value: "first-line" }, { label: "After alectinib", value: "after-alectinib" }, { label: "After lorlatinib", value: "after-lorlatinib" }] });
   return prompts;
 }
-
-// Facets for searching "for Mom" (VLT-12): only minimal, de-identified facets leave the vault.
-export function patientFacets(dp: string, birthYear: number): QueryFacets {
-  const year = dp === "DP1" ? 2018 : dp === "DP2" ? 2024 : 2025;
-  const base: QueryFacets = { area: true, disease: "lung", histology: "nsclc", biomarker: "alk", stage: "metastatic", sex: "female", age: year - birthYear, ancestry: "east-asian", country: "US" };
-  if (dp === "DP1") return { ...base, line: "first-line" };
-  if (dp === "DP2") return { ...base, line: "after-alectinib" };
-  return { ...base, line: "after-lorlatinib", brain: true };
-}

@@ -1,25 +1,42 @@
-import { Award, BadgeCheck, CircleCheck, Download, Gem, Heart, Palette, Trash2 } from "lucide-react";
+import type { ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Download, Trash2 } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs, type Vocabulary } from "../lib/prefs";
 import { dayLabel } from "../lib/claims";
 import { VOCAB_LABEL } from "../lib/vocab";
-import { Page } from "../components/Layout";
-import { Badge, Notice, SectionTitle, Segmented, useToast } from "../components/ui";
+import { Main, TabBar } from "../components/Shell";
+import { Badge, cx, Segmented, useToast } from "../components/ui";
 
-const STORE = [
-  { name: "Support heart", type: "Reward emoji", cost: 10, icon: Heart },
-  { name: "Helpful medal", type: "Medal", cost: 50, icon: Award },
-  { name: "Caregiver ribbon", type: "Profile badge", cost: 120, icon: BadgeCheck },
-  { name: "Teal dawn", type: "Profile skin", cost: 200, icon: Palette },
-  { name: "Gratitude gem", type: "Medal", cost: 100, icon: Gem },
-];
+type TabId = "profile" | "display" | "privacy" | "account";
+
+function Row({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+      <div className="min-w-0 max-w-md">
+        <div className="text-sm font-medium text-slate-900 dark:text-white">{title}</div>
+        {sub && <div className="text-xs text-slate-500">{sub}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={cx("relative h-6 w-10 rounded-full transition", on ? "bg-brand-600" : "bg-slate-300 dark:bg-slate-600")}>
+      <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition", on ? "left-[18px]" : "left-0.5")} />
+    </button>
+  );
+}
 
 export function SettingsPage() {
   const { app } = useData();
   const p = usePrefs();
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get("tab") as TabId) || "profile";
   const u = app.user;
-  const balance = u.credits.balance - p.creditsSpent;
 
   const exportData = () => {
     const blob = new Blob([JSON.stringify({ account: { name: u.display_name, role: u.role }, preferences: p }, null, 2)], { type: "application/json" });
@@ -27,124 +44,136 @@ export function SettingsPage() {
     a.href = URL.createObjectURL(blob);
     a.download = "pharmasight-export.json";
     a.click();
-    toast("Export downloaded (AUTH-08)");
+    toast("Export downloaded");
   };
 
   return (
-    <Page className="max-w-4xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Profile, privacy, and rewards</h1>
-        <p className="mt-1 text-sm text-slate-500">Demo account. Changes are saved in this browser only.</p>
-      </div>
-
-      <section className="card p-5">
-        <SectionTitle>Profile</SectionTitle>
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-ai-500 text-lg font-bold text-white">{u.initials}</span>
-          <div>
-            <div className="font-semibold">{u.display_name}</div>
-            <div className="text-sm text-slate-500">
-              {u.role} <Badge className="ml-1 !py-0 !text-[10px]">{u.role_status}, unverified</Badge>
-            </div>
-            <div className="text-xs text-slate-400">Pseudonymous display names are allowed (AUTH-07). Clinician and student roles require verification before tenants (AUTH-05).</div>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-4">
-          <Segmented<Vocabulary> label="Default words" value={p.vocabulary} onChange={(v) => p.set("vocabulary", v)} options={(["consumer", "clinical", "research"] as Vocabulary[]).map((v) => ({ id: v, label: VOCAB_LABEL[v] }))} />
-          <Segmented label="Default view" value={p.view} onChange={(v) => p.set("view", v)} options={[{ id: "plain", label: "Plain" }, { id: "clinical", label: "Clinical" }]} />
-          <Segmented label="Learning aids" value={p.learningAids ? "on" : "off"} onChange={(v) => p.set("learningAids", v === "on")} options={[{ id: "on", label: "On" }, { id: "off", label: "Off" }]} />
-          <Segmented label="Dark mode" value={p.dark ? "on" : "off"} onChange={(v) => p.set("dark", v === "on")} options={[{ id: "off", label: "Off" }, { id: "on", label: "On" }]} />
-          <Segmented label="Large text" value={p.largeText ? "on" : "off"} onChange={(v) => p.set("largeText", v === "on")} options={[{ id: "off", label: "Off" }, { id: "on", label: "On" }]} />
-        </div>
-      </section>
-
-      <section className="card p-5">
-        <SectionTitle sub="Affirmative choice, recorded with a timestamp and policy version (CNS-01 to CNS-06).">Data-use consent</SectionTitle>
-        <div className="grid gap-3 md:grid-cols-2">
-          {(["opted_in", "opted_out"] as const).map((c) => (
-            <button key={c} onClick={() => { p.set("consent", c); toast(c === "opted_in" ? "Opted in. Thank you." : "Opted out. Your credits are kept."); }} className={`rounded-xl border-2 p-4 text-left text-[13.5px] transition ${p.consent === c ? "border-brand-500 bg-brand-50/60 dark:bg-brand-900/20" : "border-slate-200 dark:border-slate-700"}`}>
-              <div className="font-semibold">{c === "opted_in" ? "Yes, help improve search" : "No, use my activity only for my own features"}</div>
-              <div className="mt-1 text-xs text-slate-500">{c === "opted_in" ? "Searches, clicks, and views are used de-identified and in aggregate to tune search for everyone." : "Your own Trending still uses your history; nothing is used for everyone else."}</div>
-            </button>
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Never covered by consent: vault data, selling data, or sharing anything that identifies you. Recorded {dayLabel(u.consent.recorded_at.slice(0, 10))}, policy {u.consent.policy_version}. Financial-incentive notice: the opt-in store credit is worth $5 of items, not cash; our good-faith estimate of the data's value is shown before you choose (CNS-05).
-        </p>
-      </section>
-
-      <section className="card p-5">
-        <SectionTitle sub="Credits are not cash and never affect Match % or ranking (RWD-03, RWD-05).">Rewards store</SectionTitle>
-        <div className="grid gap-4 md:grid-cols-[1fr_1.2fr]">
-          <div className="rounded-xl bg-slate-50 p-4 text-[13px] dark:bg-slate-800/40">
-            <div className="text-2xl font-bold">{balance} credits</div>
-            <div className="text-xs text-slate-500">Promotional {u.credits.promotional.amount} (expires after 12 months) · purchased {u.credits.purchased.amount} (paid packs arrive in P2)</div>
-            <div className="label mt-3">Opt-in credit verification (FRD-01 to FRD-04)</div>
-            <ul className="mt-1 space-y-1">
-              {u.credits.promotional.checks.map(([c]) => (
-                <li key={c} className="flex items-center gap-1.5 text-xs">
-                  <CircleCheck className="h-3.5 w-3.5 text-emerald-600" /> {c}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">Released {dayLabel(u.credits.promotional.released_at)}</div>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {STORE.map((s) => (
-              <div key={s.name} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-                <s.icon className="h-6 w-6 text-amber-500" />
-                <div className="flex-1 text-[13px]">
-                  <div className="font-semibold">{s.name}</div>
-                  <div className="text-[11px] text-slate-500">
-                    {s.type} · {s.cost} credits
-                  </div>
+    <Main narrow>
+      <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Settings</h1>
+      <TabBar<TabId>
+        value={tab}
+        onChange={(t) => setParams({ tab: t })}
+        tabs={[
+          { id: "profile", label: "Profile" },
+          { id: "display", label: "Reading preferences" },
+          { id: "privacy", label: "Privacy" },
+          { id: "account", label: "Account" },
+        ]}
+      />
+      <div className="mt-2 divide-y divide-line dark:divide-slate-800">
+        {tab === "profile" && (
+          <>
+            <div className="flex items-center gap-4 py-4">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-ai-500 text-lg font-bold text-white">{u.initials}</span>
+              <div>
+                <div className="font-semibold">{u.display_name}</div>
+                <div className="text-sm text-slate-500">
+                  {u.role} <Badge className="ml-1 !py-0 !text-[10px]">{u.role_status}</Badge>
                 </div>
               </div>
-            ))}
-            <p className="text-[11px] text-slate-500 sm:col-span-2">Purchased badges and skins look different from verification badges and cannot imply credentials (RWD-06).</p>
-          </div>
-        </div>
-      </section>
+            </div>
+            <Row title="Display name" sub="Shown on community posts. A nickname is fine.">
+              <span className="text-sm">{u.display_name}</span>
+            </Row>
+            <Row title="I am a" sub="Clinician and student roles are verified before they can be used.">
+              <span className="text-sm">{u.role}</span>
+            </Row>
+            <Row title="People I care for" sub="Private profiles used for matching and reviews.">
+              <Link to="/patients" className="btn-outline">
+                Manage patients
+              </Link>
+            </Row>
+          </>
+        )}
 
-      <section id="history" className="card p-5">
-        <SectionTitle sub="Pause, delete single entries, or clear everything (SRCH-15). Searches run for Mom are logged in her vault, not here.">Search history</SectionTitle>
-        <div className="mb-3 flex flex-wrap gap-2">
-          <button onClick={() => p.set("historyPaused", !p.historyPaused)} className="btn-outline !py-1.5 text-xs">
-            {p.historyPaused ? "Resume history" : "Pause history"}
-          </button>
-          <button onClick={() => { p.clearHistory(); toast("History cleared"); }} className="btn-outline !py-1.5 text-xs">
-            Clear all
-          </button>
-        </div>
-        <ul className="divide-y divide-slate-100 text-[13px] dark:divide-slate-800">
-          {p.history.map((h) => (
-            <li key={h.at} className="flex items-center justify-between py-2">
-              <span>
-                {h.q} <span className="text-[11px] text-slate-400">{h.at.slice(0, 10)}</span>
-              </span>
-              <button onClick={() => p.removeHistory(h.at)} className="btn-ghost !p-1" aria-label="Delete entry">
-                <Trash2 className="h-3.5 w-3.5" />
+        {tab === "display" && (
+          <>
+            <Row title="Words" sub="How medical terms are written. Consumer uses everyday words, Research uses full technical terms.">
+              <Segmented<Vocabulary> value={p.vocabulary} onChange={(v) => p.set("vocabulary", v)} options={(["consumer", "clinical", "research"] as Vocabulary[]).map((v) => ({ id: v, label: VOCAB_LABEL[v] }))} />
+            </Row>
+            <Row title="Level of detail" sub="Clinical adds confidence intervals, who assessed each result, and data cut-off dates.">
+              <Segmented value={p.view} onChange={(v) => p.set("view", v)} options={[{ id: "plain", label: "Plain" }, { id: "clinical", label: "Clinical" }]} />
+            </Row>
+            <Row title="Learning aids" sub="Dotted underlines explain terms like hazard ratio when you hover or tap.">
+              <Toggle label="Learning aids" on={p.learningAids} onChange={(v) => p.set("learningAids", v)} />
+            </Row>
+            <Row title="Dark mode">
+              <Toggle label="Dark mode" on={p.dark} onChange={(v) => p.set("dark", v)} />
+            </Row>
+            <Row title="Larger text">
+              <Toggle label="Larger text" on={p.largeText} onChange={(v) => p.set("largeText", v)} />
+            </Row>
+          </>
+        )}
+
+        {tab === "privacy" && (
+          <>
+            <Row title="Help improve search" sub={`Use my searches and clicks, de-identified and in aggregate, to improve results for everyone. Never includes patient profiles. Recorded ${dayLabel(u.consent.recorded_at.slice(0, 10))}.`}>
+              <Toggle
+                label="Help improve search"
+                on={p.consent === "opted_in"}
+                onChange={(v) => {
+                  p.set("consent", v ? "opted_in" : "opted_out");
+                  toast(v ? "Thank you for helping" : "Turned off");
+                }}
+              />
+            </Row>
+            <Row title="Save search history" sub="Searches run for a patient are logged in that patient's record, not here.">
+              <Toggle label="Save search history" on={!p.historyPaused} onChange={(v) => p.set("historyPaused", !v)} />
+            </Row>
+            <div className="py-3.5">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-medium">Search history</div>
+                <button
+                  onClick={() => {
+                    p.clearHistory();
+                    toast("History cleared");
+                  }}
+                  className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300"
+                >
+                  Clear all
+                </button>
+              </div>
+              <ul className="mt-2 text-sm">
+                {p.history.map((h) => (
+                  <li key={h.at} className="flex items-center justify-between py-1.5">
+                    <span>
+                      {h.q} <span className="text-[11px] text-slate-400">{h.at.slice(0, 10)}</span>
+                    </span>
+                    <button onClick={() => p.removeHistory(h.at)} className="btn-ghost !p-1" aria-label="Delete entry">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+                {p.history.length === 0 && <li className="py-1.5 text-slate-500">No history.</li>}
+              </ul>
+            </div>
+          </>
+        )}
+
+        {tab === "account" && (
+          <>
+            <Row title="Export my data" sub="Download your preferences and history.">
+              <button onClick={exportData} className="btn-outline">
+                <Download className="h-4 w-4" /> Export
               </button>
-            </li>
-          ))}
-          {p.history.length === 0 && <li className="py-2 text-slate-500">No history.</li>}
-        </ul>
-      </section>
-
-      <section className="card p-5">
-        <SectionTitle>Account</SectionTitle>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={exportData} className="btn-outline !py-1.5 text-xs">
-            <Download className="h-3.5 w-3.5" /> Export my data
-          </button>
-          <button onClick={() => { if (confirm("Reset this demo account in this browser?")) { p.reset(); toast("Demo account reset"); } }} className="btn-outline !py-1.5 text-xs text-rose-600">
-            <Trash2 className="h-3.5 w-3.5" /> Delete account (demo reset)
-          </button>
-        </div>
-        <div className="mt-3">
-          <Notice tone="sky" title="Accounts are for adults (AUTH-09)">Sign-in in the product uses a passkey or one-time code, with MFA required for vault access in clinical tenants (AUTH-06).</Notice>
-        </div>
-      </section>
-    </Page>
+            </Row>
+            <Row title="Delete account" sub="In this demo, this resets everything saved in your browser.">
+              <button
+                onClick={() => {
+                  if (confirm("Reset this demo account in this browser?")) {
+                    p.reset();
+                    toast("Demo account reset");
+                  }
+                }}
+                className="btn-outline !border-rose-200 !text-rose-700"
+              >
+                <Trash2 className="h-4 w-4" /> Delete
+              </button>
+            </Row>
+          </>
+        )}
+      </div>
+    </Main>
   );
 }

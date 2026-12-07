@@ -1,0 +1,226 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { QueryFacets } from "./match";
+import type { Treatment, Vault, VaultField } from "./types";
+
+// Virtual patients live in the protected vault in the product. In this demo they are kept in the browser.
+export interface PatientRecord extends Vault {
+  id: string;
+  hasReviews: boolean;
+}
+
+const KEY = "pharmasight-poc-patients-v2";
+export const PATIENT_LIMIT = 5;
+
+type Group = { section: "core" | "oncology"; group: string; label: string };
+export const GROUPS: Group[] = [
+  { section: "core", group: "demographics", label: "About" },
+  { section: "core", group: "body", label: "About" },
+  { section: "oncology", group: "diagnosis", label: "Diagnosis" },
+  { section: "oncology", group: "biomarkers", label: "Tests and biomarkers" },
+  { section: "oncology", group: "metastatic_sites", label: "Where the cancer has spread" },
+  { section: "core", group: "function", label: "Health and function" },
+  { section: "core", group: "comorbidities", label: "Health and function" },
+  { section: "core", group: "lifestyle", label: "Health and function" },
+  { section: "core", group: "medications", label: "Health and function" },
+  { section: "core", group: "exploratory", label: "Health and function" },
+  { section: "oncology", group: "adverse_events", label: "Side effects and care" },
+  { section: "oncology", group: "care_context", label: "Side effects and care" },
+  { section: "core", group: "goals", label: "Goals" },
+];
+
+export function groupFields(rec: PatientRecord, g: Group): VaultField[] {
+  const sec = rec[g.section] as unknown as Record<string, VaultField[]>;
+  return sec[g.group] ?? [];
+}
+
+export function allFields(rec: PatientRecord): (VaultField & { key?: string })[] {
+  return GROUPS.flatMap((g) => groupFields(rec, g)) as (VaultField & { key?: string })[];
+}
+
+export function field(rec: PatientRecord, key: string): (VaultField & { key?: string }) | undefined {
+  return allFields(rec).find((f) => (f as { key?: string }).key === key);
+}
+
+export function valueOf(rec: PatientRecord, key: string): string | null {
+  const f = field(rec, key);
+  if (!f || f.status === "not recorded") return null;
+  return (f.value ?? f.result ?? null) as string | null;
+}
+
+export function isMissing(f: VaultField): boolean {
+  return f.status === "not recorded" || f.status === "inferred";
+}
+
+export function fieldName(f: VaultField): string {
+  return (f.field ?? f.test ?? f.site ?? f.term ?? "") as string;
+}
+
+function blankField(key: string, name: string, kind: "field" | "test" | "site" | "term" = "field", extra: Partial<VaultField> = {}): VaultField & { key: string } {
+  return { key, [kind]: name, value: null, ...(kind === "test" ? { result: null } : {}), status: "not recorded", ...extra } as VaultField & { key: string };
+}
+
+export function blankPatient(nickname: string): PatientRecord {
+  const id = `vp_${Date.now().toString(36)}`;
+  const now = new Date().toISOString();
+  return {
+    id,
+    hasReviews: false,
+    tenant: {
+      id: "tnt_personal_7f3a",
+      type: "personal",
+      owner_display: "Irene Au",
+      isolation: "",
+      key_ref: "",
+      consent: { recorded_at: now, policy_version: "vault-consent-2026.1", statement: "" },
+      virtual_patient_limit: PATIENT_LIMIT,
+    },
+    patient: { id, nickname, relationship: "", is_teaching_case: false, status: "living", review_mode: "current", dates_confidence: "as entered", created_at: now.slice(0, 10), updated_at: now.slice(0, 10) },
+    core: {
+      demographics: [blankField("birth_year", "Birth year"), blankField("sex", "Sex"), blankField("race", "Race"), blankField("ancestry", "Ancestry"), blankField("country", "Country of residence")],
+      body: [blankField("height", "Height"), blankField("weight", "Weight")],
+      lifestyle: [blankField("smoking", "Smoking history")],
+      function: [blankField("ecog", "ECOG performance status")],
+      comorbidities: [blankField("ild_history", "Lung disease history (ILD/pneumonitis)"), blankField("lvef", "Heart function (LVEF)")],
+      medications: [blankField("medications", "Other medicines and supplements")],
+      exploratory: [blankField("blood_type", "Blood type")],
+      goals: [blankField("goals", "Goals and preferences")],
+    },
+    oncology: {
+      diagnosis: [blankField("site", "Primary site"), blankField("histology", "Histology"), blankField("diagnosis_date", "Diagnosis date"), blankField("stage", "Stage at diagnosis")],
+      biomarkers: [
+        blankField("alk", "ALK rearrangement", "test"),
+        blankField("other_drivers", "EGFR, ROS1, BRAF, KRAS, MET, RET, NTRK", "test"),
+        blankField("pdl1", "PD-L1 (TPS)", "test"),
+        blankField("her2_mutation", "HER2 (ERBB2) mutation by NGS", "test"),
+        blankField("her2_ihc", "HER2 protein (IHC 0 to 3+)", "test"),
+      ],
+      metastatic_sites: [blankField("brain_dx", "Brain metastases", "site"), blankField("other_sites", "Other sites", "site")],
+      treatments: [],
+      adverse_events: [blankField("side_effects_dp3", "Side effects", "term")],
+      care_context: [blankField("palliative_care", "Palliative care involvement")],
+    },
+    decision_points: [],
+    audit_log: [{ at: now, actor: "Irene Au", action: "patient.created", detail: `Virtual patient '${nickname}'` }],
+  };
+}
+
+interface Store {
+  patients: PatientRecord[];
+  get: (id: string) => PatientRecord | undefined;
+  save: (rec: PatientRecord, detail?: string) => void;
+  add: (rec: PatientRecord) => void;
+  remove: (id: string) => void;
+  restoreMom: () => void;
+  reset: () => void;
+}
+
+const Ctx = createContext<Store | null>(null);
+
+export function PatientsProvider({ seed, children }: { seed: Vault; children: ReactNode }) {
+  const mom = useMemo<PatientRecord>(() => ({ ...structuredClone(seed), id: "mom", hasReviews: true }), [seed]);
+  const [patients, setPatients] = useState<PatientRecord[]>(() => {
+    try {
+      const s = localStorage.getItem(KEY);
+      if (s) return JSON.parse(s);
+    } catch {
+      /* storage unavailable */
+    }
+    return [mom];
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(patients));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [patients]);
+
+  const get = useCallback((id: string) => patients.find((p) => p.id === id), [patients]);
+  const save = useCallback((rec: PatientRecord, detail = "Details updated") => {
+    const now = new Date().toISOString();
+    const next = { ...rec, patient: { ...rec.patient, updated_at: now.slice(0, 10) }, audit_log: [...rec.audit_log, { at: now, actor: "Irene Au", action: "patient.updated", detail }] };
+    setPatients((ps) => ps.map((p) => (p.id === rec.id ? next : p)));
+  }, []);
+  const add = useCallback((rec: PatientRecord) => setPatients((ps) => [...ps, rec]), []);
+  const remove = useCallback((id: string) => setPatients((ps) => ps.filter((p) => p.id !== id)), []);
+  const restoreMom = useCallback(() => setPatients((ps) => ps.map((p) => (p.id === "mom" ? mom : p))), [mom]);
+  const reset = useCallback(() => setPatients([mom]), [mom]);
+
+  return <Ctx.Provider value={{ patients, get, save, add, remove, restoreMom, reset }}>{children}</Ctx.Provider>;
+}
+
+export function usePatients(): Store {
+  const c = useContext(Ctx);
+  if (!c) throw new Error("usePatients outside PatientsProvider");
+  return c;
+}
+
+const LINE_AFTER: Record<string, QueryFacets["line"]> = { alectinib: "after-alectinib", lorlatinib: "after-lorlatinib", crizotinib: "after-crizotinib" };
+
+// Only these minimal, de-identified facets leave the vault for a search.
+export function facetsFor(rec: PatientRecord, treatmentsBefore?: Treatment[], brainOverride?: boolean, year?: number): QueryFacets {
+  const f: QueryFacets = { area: true };
+  const site = (valueOf(rec, "site") ?? "").toLowerCase();
+  const hist = (valueOf(rec, "histology") ?? field(rec, "histology")?.value ?? "").toLowerCase();
+  if (site.includes("lung") || hist.includes("lung")) f.disease = "lung";
+  if (hist.includes("non-small") || hist.includes("nsclc")) f.histology = "nsclc";
+  else if (hist.includes("small cell")) f.histology = "sclc";
+  const pos = (k: string) => isPositive(rec, k);
+  if (pos("alk")) f.biomarker = "alk";
+  else if (pos("her2_mutation")) f.biomarker = "her2mut";
+  else if (pos("her2_ihc")) f.biomarker = "her2ihc3";
+  const stage = String(field(rec, "stage")?.value ?? "").toLowerCase();
+  if (/metastatic|stage iv|stage 4/.test(stage)) f.stage = "metastatic";
+  else if (/stage i|stage 1|resected|early/.test(stage)) f.stage = "resected";
+  const tx = treatmentsBefore ?? rec.oncology.treatments;
+  const last = tx[tx.length - 1];
+  f.line = last ? LINE_AFTER[last.drug] ?? "after-any" : "first-line";
+  const brain = brainOverride ?? rec.oncology.metastatic_sites.some((s) => s.status === "recorded" && /brain/i.test(fieldName(s)) && /yes/i.test(String(s.value)));
+  if (brain) {
+    f.brain = true;
+    f.stage = "metastatic";
+  }
+  const sex = valueOf(rec, "sex");
+  if (sex) f.sex = /female|woman/i.test(sex) ? "female" : "male";
+  const by = parseInt(valueOf(rec, "birth_year") ?? "", 10);
+  if (by) f.age = (year ?? new Date().getFullYear()) - by;
+  if (/asian|chinese|japanese|korean|taiwan|vietnam|filipino|thai/i.test(`${valueOf(rec, "race") ?? ""} ${valueOf(rec, "ancestry") ?? ""}`)) f.ancestry = "east-asian";
+  if (/united states|usa|\bus\b/i.test(valueOf(rec, "country") ?? "")) f.country = "US";
+  return f;
+}
+
+export function isPositive(rec: PatientRecord, key: string): boolean {
+  const f = field(rec, key);
+  if (!f || f.status === "not recorded") return false;
+  const t = String(f.result ?? f.value ?? "");
+  return !/not detected|negative|not tested|^no\b/i.test(t) && /positive|detected|yes|3\+/i.test(t);
+}
+
+export interface DecisionPoint {
+  id: string;
+  title: string;
+  date: string | null;
+  drug: string | null;
+  display: string | null;
+}
+
+// One decision point per treatment started, plus "now" while the patient is still deciding.
+export function decisionPoints(rec: PatientRecord): DecisionPoint[] {
+  const tx = rec.oncology.treatments;
+  const dps: DecisionPoint[] = tx.map((t, i) => ({ id: `DP${i + 1}`, title: i === 0 ? "Diagnosis" : `Progression ${i}`, date: t.start, drug: t.drug, display: t.display }));
+  if (rec.patient.status !== "deceased") dps.push({ id: `DP${tx.length + 1}`, title: tx.length ? `Now (after ${tx[tx.length - 1].display})` : "Now", date: null, drug: null, display: null });
+  return dps;
+}
+
+export function searchFacets(rec: PatientRecord, dp?: string): QueryFacets {
+  const tx = rec.oncology.treatments;
+  const n = dp ? parseInt(dp.replace("DP", ""), 10) || 1 : tx.length + 1;
+  const at = tx[n - 1];
+  const applies = (tp?: string) => {
+    const m = /progression (\d)/i.exec(tp ?? "");
+    return !m || parseInt(m[1], 10) <= n - 1;
+  };
+  const brain = rec.oncology.metastatic_sites.some((s) => s.status !== "not recorded" && /brain/i.test(fieldName(s)) && /^yes/i.test(String(s.value ?? "")) && applies(s.timepoint));
+  const year = at ? parseInt(at.start.slice(0, 4), 10) : undefined;
+  return facetsFor(rec, tx.slice(0, n - 1), brain, year);
+}

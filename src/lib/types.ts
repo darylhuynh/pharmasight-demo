@@ -61,6 +61,7 @@ export interface Claim {
   items?: Item[];
   effect?: { type: string; value: number | string | null; value_raw?: string | null; ci?: (number | string | null)[] | null; ci_raw?: (string | null)[] | null; p?: string | null } | null;
   text?: string;
+  dims?: string[];
   facet?: string;
   effect_on_match?: string;
   value?: string;
@@ -145,6 +146,26 @@ export interface Drug {
   other_options?: string[];
   label?: { version: string; effective_date: string; set_id: string; dailymed_url: string; manufacturer: string; pharm_class_epc: string[]; pharm_class_moa: string[]; route: string[] };
   approvals?: Approval[];
+  at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string }[];
+  trial_results?: {
+    trial: string;
+    label: string;
+    setting: string;
+    comparator: string | null;
+    endpoints: string[];
+    groups: string[];
+    safety: string[];
+    people: string[];
+    note?: string;
+    cautions?: string[];
+    safety_table: {
+      caption: string;
+      columns: string[];
+      subcolumns: string[];
+      groups: { name: string; rows: { term: string; values: string[] }[] }[];
+      source: { doc: string; pointer: string; url: string; title: string; section: string; label_effective: string; retrieved_at: string };
+    } | null;
+  }[];
   option?: boolean;
   kind?: string;
   type_label?: string;
@@ -180,6 +201,7 @@ export interface Trial {
   has_results: boolean;
   outcomes: { type: string; title: string; unit: string | null; param: string | null; class: string | null; values: { group: string; value: string; lower: string | null; upper: string | null }[]; analysis: { param_type: string; value: string; ci_lower: string; ci_upper: string; p_value: string } | null; time_frame: string }[];
   adverse_events: { time_frame: string; groups: { title: string; deaths: (number | null)[]; serious: (number | null)[]; other: (number | null)[] }[]; top_serious: { term: string; organ_system: string; stats: Record<string, (number | null)[]> }[] } | null;
+  baseline: { groups: string[]; total_n: string | null; measures: { title: string; param: string | null; unit: string | null; rows: { label: string | null; total: string | null; spread: string | null; by_group: Record<string, string> }[] }[] } | null;
   claims: string[];
   publications: string[];
   url: string;
@@ -298,6 +320,7 @@ export interface Quality {
 }
 
 export interface VaultField {
+  key?: string;
   field?: string;
   test?: string;
   site?: string;
@@ -422,6 +445,17 @@ export interface User {
   following: string[];
 }
 
+export interface Comment {
+  id: string;
+  author: string;
+  role: string;
+  age: string;
+  body: string;
+  upvotes: number;
+  cites?: string[];
+  replies?: Comment[];
+}
+
 export interface Post {
   id: string;
   author: string;
@@ -437,4 +471,5 @@ export interface Post {
   sensitive?: boolean;
   unsourced?: boolean;
   moderation?: string;
+  comments_list?: Comment[];
 }

@@ -20,7 +20,6 @@ export interface Prefs {
   saved: string[];
   feedback: Record<string, "up" | "down">;
   consent: "opted_in" | "opted_out";
-  creditsSpent: number;
   sentRewards: Record<string, string[]>;
   tourDone: boolean;
   vaultReads: { at: string; what: string }[];
@@ -37,7 +36,6 @@ const DEFAULTS: Prefs = {
   saved: [],
   feedback: {},
   consent: "opted_in",
-  creditsSpent: 0,
   sentRewards: {},
   tourDone: false,
   vaultReads: [],

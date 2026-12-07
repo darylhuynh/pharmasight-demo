@@ -1,0 +1,815 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, RotateCcw, Search, Trash2, TriangleAlert, UserRound } from "lucide-react";
+import { useData } from "../lib/data";
+import { usePrefs } from "../lib/prefs";
+import { CitationScope, monthLabel } from "../lib/claims";
+import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import type { Treatment, VaultField } from "../lib/types";
+import { Banner, Main, SideCard, TabBar } from "../components/Shell";
+import { Avatar, Dot, PostCard } from "../components/Post";
+import { Cite, References } from "../components/evidence";
+import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
+import { NotFound } from "./NotFound";
+
+const CHOICES: Record<string, string[]> = {
+  sex: ["Female", "Male"],
+  race: ["Asian", "Black or African American", "White", "American Indian or Alaska Native", "Native Hawaiian or Other Pacific Islander", "More than one race"],
+  ancestry: ["East Asian (Chinese)", "East Asian (Japanese)", "East Asian (Korean)", "South Asian", "Southeast Asian", "Hispanic or Latino", "European", "African"],
+  country: ["United States", "Canada", "United Kingdom", "Other"],
+  smoking: ["Never smoked", "Former smoker", "Current smoker"],
+  ecog: ["0 (fully active)", "1 (light activity only)", "2 (up and about, cannot work)", "3 (limited self-care)", "4 (completely disabled)"],
+  ild_history: ["No", "Yes"],
+  lvef: ["50% or higher", "40–49%", "Below 40%"],
+  blood_type: ["O", "A", "B", "AB"],
+  site: ["Lung", "Breast", "Colon or rectum", "Other"],
+  histology: ["Non-small cell lung cancer (NSCLC)", "Adenocarcinoma (NSCLC)", "Squamous cell (NSCLC)", "Small cell lung cancer (SCLC)"],
+  stage: ["Stage I", "Stage II", "Stage III", "Metastatic (stage IV)"],
+  alk: ["Positive", "Negative", "Not tested"],
+  other_drivers: ["None detected", "EGFR", "ROS1", "BRAF", "KRAS", "MET", "RET", "NTRK", "Not tested"],
+  pdl1: ["Below 1%", "1–49%", "50% or higher", "Not tested"],
+  her2_mutation: ["Detected", "Not detected", "Not tested"],
+  her2_ihc: ["0", "1+", "2+", "3+", "Not tested"],
+  resistance_dp2: ["G1202R", "Other ALK mutation", "None detected", "Not tested"],
+  resistance_dp3: ["Compound ALK mutations", "Bypass alteration", "None detected", "Not tested"],
+  brain_dx: ["No", "Yes"],
+  brain_dp3: ["No", "Yes"],
+  palliative_care: ["Not yet", "Yes, involved", "Declined"],
+  hospice: ["No", "Yes"],
+};
+
+const STATUS: [string, string][] = [
+  ["recorded", "Recorded"],
+  ["approximate", "Approximate"],
+  ["inferred", "Inferred, please confirm"],
+  ["not recorded", "Not recorded"],
+];
+
+const DRUGS: [string, string][] = [
+  ["alectinib", "Alectinib (Alecensa)"],
+  ["lorlatinib", "Lorlatinib (Lorbrena)"],
+  ["brigatinib", "Brigatinib (Alunbrig)"],
+  ["crizotinib", "Crizotinib (Xalkori)"],
+  ["trastuzumab-deruxtecan", "Trastuzumab deruxtecan (Enhertu)"],
+  ["chemo", "Platinum chemotherapy"],
+  ["other", "Other treatment"],
+];
+
+const RELATIONSHIPS = ["My mother", "My father", "My spouse or partner", "Myself", "Another family member", "A friend"];
+
+export function StatusPill({ status }: { status: string }) {
+  const map: Record<string, [string, string]> = {
+    recorded: ["Recorded", "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200"],
+    computed: ["Computed", "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-200"],
+    approximate: ["Approximate", "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-200"],
+    "approximate dates": ["Approximate dates", "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-200"],
+    inferred: ["Please confirm", "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-200"],
+    "not recorded": ["Not recorded", "bg-slate-100 text-slate-500 dark:bg-slate-800"],
+  };
+  const [label, cls] = map[status] ?? [status, "bg-slate-100 text-slate-600"];
+  return <span className={cx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium", cls)}>{label}</span>;
+}
+
+const SECTIONS = [...new Set(GROUPS.map((g) => g.label))];
+const sectionId = (label: string) => label.toLowerCase().replace(/[^a-z]+/g, "-");
+
+function summaryLine(rec: PatientRecord): string {
+  const parts = [valueOf(rec, "alk") && /positive/i.test(valueOf(rec, "alk")!) ? "ALK-positive" : null, valueOf(rec, "histology")?.replace(/ \(.*\)/, "") ?? valueOf(rec, "site")].filter(Boolean);
+  return parts.length ? parts.join(" ") : "Diagnosis not entered yet";
+}
+
+function completeness(rec: PatientRecord) {
+  const fs = allFields(rec);
+  const done = fs.filter((f) => !isMissing(f)).length;
+  return { done, total: fs.length, pct: Math.round((100 * done) / Math.max(1, fs.length)) };
+}
+
+function initials(name: string) {
+  return name.trim().slice(0, 1).toUpperCase() || "?";
+}
+
+/* ---------- list ---------- */
+
+export function PatientsPage() {
+  const { patients, reset } = usePatients();
+  const toast = useToast();
+  return (
+    <Main
+      right={
+        <>
+          <SideCard title="About virtual patients">
+            <p>Create a private profile for someone you care for. Pharmasight uses it to find matching evidence and explain past decisions.</p>
+            <p className="mt-2 text-xs text-slate-500">
+              Profiles keep only a nickname, birth year, country, and month-and-year dates. Only you can see them. You can add up to {PATIENT_LIMIT}.
+            </p>
+          </SideCard>
+          <Disclaimer />
+        </>
+      }
+    >
+      <div className="flex items-center justify-between px-3">
+        <h1 className="text-lg font-bold">My patients</h1>
+        <Link to="/patients/new" className={cx("btn-primary", patients.length >= PATIENT_LIMIT && "pointer-events-none opacity-50")}>
+          <Plus className="h-4 w-4" /> Add a patient
+        </Link>
+      </div>
+      <div className="mt-2">
+        {patients.map((p) => {
+          const c = completeness(p);
+          return (
+            <PostCard
+              key={p.id}
+              avatar={<Avatar label={initials(p.patient.nickname)} tone={p.patient.status === "deceased" ? "violet" : "brand"} />}
+              meta={
+                <>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">{p.patient.relationship || "Virtual patient"}</span>
+                  <Dot />
+                  <span>updated {p.patient.updated_at}</span>
+                </>
+              }
+              title={p.patient.nickname}
+              href={`/patients/${p.id}`}
+              flairs={
+                <>
+                  <Badge tone={p.patient.status === "deceased" ? "violet" : "emerald"}>{p.patient.status === "deceased" ? "In memory" : "Living"}</Badge>
+                  <Badge>{summaryLine(p)}</Badge>
+                  <Badge>{p.oncology.treatments.length} treatments</Badge>
+                </>
+              }
+              actions={
+                <>
+                  <Link to={`/patients/${p.id}/edit`} className="action">
+                    <Pencil className="h-3.5 w-3.5" /> Edit details
+                  </Link>
+                  <Link to={`/search?patient=${p.id}`} className="action">
+                    <Search className="h-3.5 w-3.5" /> Search for {p.patient.nickname}
+                  </Link>
+                  <span className="ml-auto flex items-center gap-2 text-xs text-slate-500">
+                    <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                      <span className="block h-full bg-brand-500" style={{ width: `${c.pct}%` }} />
+                    </span>
+                    {c.done} of {c.total} details
+                  </span>
+                </>
+              }
+            />
+          );
+        })}
+      </div>
+      <button
+        onClick={() => {
+          reset();
+          toast("Demo patients reset");
+        }}
+        className="mt-4 ml-3 inline-flex items-center gap-1 text-xs text-slate-500 hover:underline"
+      >
+        <RotateCcw className="h-3 w-3" /> Reset demo patients
+      </button>
+    </Main>
+  );
+}
+
+/* ---------- shared editors ---------- */
+
+function FieldInput({ f, onChange, id }: { f: VaultField; onChange: (f: VaultField) => void; id: string }) {
+  const isTest = "test" in f;
+  const value = String((isTest ? f.result : f.value) ?? "");
+  const opts = CHOICES[f.key ?? ""] ?? [];
+  const set = (v: string) => onChange({ ...f, [isTest ? "result" : "value"]: v || null, status: v ? (f.status === "not recorded" ? "recorded" : f.status) : "not recorded" });
+  const cls = "w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
+  if (f.key === "diagnosis_date") return <input id={id} type="month" value={value} onChange={(e) => set(e.target.value)} className={cls} />;
+  if (f.key === "birth_year") return <input id={id} type="number" min={1900} max={2026} value={value} onChange={(e) => set(e.target.value)} placeholder="e.g. 1957" className={cls} />;
+  if (opts.length && opts.length <= 5 && (!value || opts.includes(value)))
+    return (
+      <select id={id} value={value} onChange={(e) => set(e.target.value)} className={cls}>
+        <option value="">Not recorded</option>
+        {opts.map((o) => (
+          <option key={o}>{o}</option>
+        ))}
+      </select>
+    );
+  return (
+    <>
+      <input id={id} list={opts.length ? `${id}-list` : undefined} value={value} onChange={(e) => set(e.target.value)} placeholder="Not recorded" className={cls} />
+      {opts.length > 0 && (
+        <datalist id={`${id}-list`}>
+          {opts.map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
+      )}
+    </>
+  );
+}
+
+function FieldRow({ f, onChange }: { f: VaultField; onChange: (f: VaultField) => void }) {
+  const id = `f-${f.key ?? fieldName(f)}`;
+  return (
+    <div className="grid gap-2 border-b border-line py-3 last:border-0 sm:grid-cols-[200px_1fr_160px] sm:items-start dark:border-slate-800">
+      <label htmlFor={id} className="pt-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+        {fieldName(f)}
+        {f.timepoint && <span className="block text-[11px] font-normal text-slate-500">{f.timepoint}</span>}
+      </label>
+      <div>
+        <FieldInput f={f} onChange={onChange} id={id} />
+        {f.matters_for && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">Why it matters: {f.matters_for}</p>}
+      </div>
+      <select aria-label={`${fieldName(f)} status`} value={f.status} onChange={(e) => onChange({ ...f, status: e.target.value })} className="rounded-lg border border-line bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
+        {(STATUS.some(([s]) => s === f.status) ? STATUS : [[f.status, f.status.charAt(0).toUpperCase() + f.status.slice(1)] as [string, string], ...STATUS]).map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function renumber(tx: Treatment[]): Treatment[] {
+  return tx.map((t, i) => ({ ...t, line: i + 1, decision_point: `DP${i + 1}` }));
+}
+
+function TreatmentEditor({ value, onChange }: { value: Treatment[]; onChange: (t: Treatment[]) => void }) {
+  const cls = "w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
+  const upd = (i: number, patch: Partial<Treatment>) => onChange(renumber(value.map((t, j) => (j === i ? { ...t, ...patch } : t))));
+  return (
+    <div className="space-y-3">
+      {value.map((t, i) => (
+        <div key={i} className="rounded-xl border border-line p-3 dark:border-slate-800">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Treatment {i + 1}</span>
+            <button onClick={() => onChange(renumber(value.filter((_, j) => j !== i)))} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label="Remove treatment">
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="text-xs text-slate-500">
+              Treatment
+              <select value={t.drug} onChange={(e) => upd(i, { drug: e.target.value, display: DRUGS.find(([d]) => d === e.target.value)?.[1] ?? e.target.value })} className={cls}>
+                {DRUGS.map(([d, l]) => (
+                  <option key={d} value={d}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-slate-500">
+              Why it stopped
+              <select value={t.stop ? t.stop_reason : "Still taking"} onChange={(e) => upd(i, { stop_reason: e.target.value, ...(e.target.value === "Still taking" ? { stop: "" } : {}) })} className={cls}>
+                {["Progression", "Side effects", "Still taking", "Other"].map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-slate-500">
+              Started (month)
+              <input type="month" value={t.start} onChange={(e) => upd(i, { start: e.target.value })} className={cls} />
+            </label>
+            <label className="text-xs text-slate-500">
+              Stopped (month)
+              <input type="month" value={t.stop} onChange={(e) => upd(i, { stop: e.target.value })} className={cls} />
+            </label>
+            <label className="text-xs text-slate-500 sm:col-span-2">
+              Best response (optional)
+              <input value={t.best_response} onChange={(e) => upd(i, { best_response: e.target.value })} placeholder="e.g. Tumor shrank, stable for 2 years" className={cls} />
+            </label>
+          </div>
+        </div>
+      ))}
+      <button
+        onClick={() => onChange(renumber([...value, { line: 0, decision_point: "", drug: "alectinib", display: "Alectinib (Alecensa)", regimen: "", start: "", stop: "", intent: "", best_response: "", stop_reason: "Still taking", status: "as entered" }]))}
+        className="btn-outline"
+      >
+        <Plus className="h-4 w-4" /> Add a treatment
+      </button>
+    </div>
+  );
+}
+
+function updateField(rec: PatientRecord, key: string, next: VaultField): PatientRecord {
+  const copy = structuredClone(rec);
+  for (const g of GROUPS) {
+    const list = groupFields(copy, g);
+    const i = list.findIndex((f) => f.key === key && fieldName(f) === fieldName(next));
+    if (i >= 0) {
+      list[i] = next;
+      return copy;
+    }
+  }
+  return copy;
+}
+
+/* ---------- new patient wizard ---------- */
+
+const STEPS = ["Who", "About", "Diagnosis", "Tests", "Treatments"];
+
+export function NewPatientPage() {
+  const { patients, add } = usePatients();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [step, setStep] = useState(0);
+  const [rec, setRec] = useState<PatientRecord>(() => blankPatient(""));
+  const keysFor: Record<number, string[]> = { 1: ["birth_year", "sex", "race", "ancestry", "country"], 2: ["site", "histology", "stage", "diagnosis_date"], 3: ["alk", "other_drivers", "her2_mutation", "her2_ihc", "pdl1"] };
+  const full = patients.length >= PATIENT_LIMIT;
+  const canNext = step !== 0 || rec.patient.nickname.trim().length > 0;
+  const create = () => {
+    const final = { ...rec, patient: { ...rec.patient, review_mode: rec.patient.status === "deceased" ? "retrospective" : "current" }, audit_log: [{ ...rec.audit_log[0], detail: `Virtual patient '${rec.patient.nickname}'` }] };
+    add(final);
+    toast(`${rec.patient.nickname} added`);
+    nav(`/patients/${rec.id}`);
+  };
+  const setPatient = (patch: Partial<PatientRecord["patient"]>) => setRec({ ...rec, patient: { ...rec.patient, ...patch } });
+  const input = "w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
+
+  return (
+    <Main narrow>
+      <Link to="/patients" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:underline">
+        <ArrowLeft className="h-3 w-3" /> My patients
+      </Link>
+      <h1 className="mt-2 text-xl font-bold">Add a patient</h1>
+      <p className="text-sm text-slate-500">Everything except a nickname is optional. You can add or change details later.</p>
+      {full && (
+        <div className="mt-3">
+          <Notice tone="amber" title="Limit reached.">You can keep up to {PATIENT_LIMIT} virtual patients. Remove one to add another.</Notice>
+        </div>
+      )}
+      <ol className="mt-5 flex gap-1">
+        {STEPS.map((s, i) => (
+          <li key={s} className="flex-1">
+            <div className={cx("h-1 rounded-full", i <= step ? "bg-brand-600" : "bg-slate-200 dark:bg-slate-700")} />
+            <div className={cx("mt-1 text-[11px]", i === step ? "font-semibold text-slate-900 dark:text-white" : "text-slate-500")}>{s}</div>
+          </li>
+        ))}
+      </ol>
+
+      <div className="card mt-4 p-5">
+        {step === 0 && (
+          <div className="space-y-4">
+            <label className="block text-sm font-medium">
+              Nickname
+              <input autoFocus value={rec.patient.nickname} onChange={(e) => setPatient({ nickname: e.target.value })} placeholder="e.g. Dad, Aunt May" className={cx(input, "mt-1")} />
+              <span className="mt-1 block text-xs font-normal text-slate-500">Use a nickname, not a real name.</span>
+            </label>
+            <label className="block text-sm font-medium">
+              Relationship
+              <select value={rec.patient.relationship} onChange={(e) => setPatient({ relationship: e.target.value })} className={cx(input, "mt-1")}>
+                <option value="">Choose</option>
+                {RELATIONSHIPS.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <fieldset>
+              <legend className="text-sm font-medium">This profile is for someone who is</legend>
+              <div className="mt-1 flex gap-2">
+                {[
+                  ["living", "Living", "Find options for decisions ahead"],
+                  ["deceased", "In memory", "Understand decisions that were made"],
+                ].map(([v, l, d]) => (
+                  <button key={v} onClick={() => setPatient({ status: v })} className={cx("flex-1 rounded-xl border p-3 text-left text-sm", rec.patient.status === v ? "border-brand-500 bg-brand-50 dark:bg-brand-900/20" : "border-line dark:border-slate-700")}>
+                    <div className="font-semibold">{l}</div>
+                    <div className="text-xs text-slate-500">{d}</div>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+        )}
+        {keysFor[step] && (
+          <div>
+            {keysFor[step].map((k) => {
+              const f = field(rec, k)!;
+              return <FieldRow key={k} f={f} onChange={(n) => setRec(updateField(rec, k, n))} />;
+            })}
+          </div>
+        )}
+        {step === 4 && (
+          <div>
+            <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">Add treatments in the order they were given. Each one becomes a decision point you can review.</p>
+            <TreatmentEditor value={rec.oncology.treatments} onChange={(t) => setRec({ ...rec, oncology: { ...rec.oncology, treatments: t } })} />
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 flex items-center justify-between">
+        <button onClick={() => setStep(step - 1)} disabled={step === 0} className="btn-ghost disabled:opacity-40">
+          <ArrowLeft className="h-4 w-4" /> Back
+        </button>
+        {step < STEPS.length - 1 ? (
+          <button onClick={() => setStep(step + 1)} disabled={!canNext} className="btn-primary disabled:opacity-50">
+            Next <ArrowRight className="h-4 w-4" />
+          </button>
+        ) : (
+          <button onClick={create} disabled={full || !rec.patient.nickname.trim()} className="btn-primary disabled:opacity-50">
+            Create {rec.patient.nickname || "patient"}
+          </button>
+        )}
+      </div>
+      <p className="mt-4 flex items-center gap-1.5 text-xs text-slate-500">
+        <Lock className="h-3.5 w-3.5" /> Private to you. Never shared with other members, sponsors, or used for training.
+      </p>
+    </Main>
+  );
+}
+
+/* ---------- patient page ---------- */
+
+type PTab = "overview" | "details" | "missing" | "privacy";
+
+function DetailList({ rec }: { rec: PatientRecord }) {
+  return (
+    <div className="space-y-5">
+      {SECTIONS.map((label) => {
+        const fs = GROUPS.filter((g) => g.label === label).flatMap((g) => groupFields(rec, g));
+        return (
+          <section key={label}>
+            <div className="mb-1 flex items-center justify-between">
+              <h2 className="text-base font-semibold">{label}</h2>
+              <Link to={`/patients/${rec.id}/edit#${sectionId(label)}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                Edit
+              </Link>
+            </div>
+            {fs.map((f, i) => {
+              const v = f.value ?? f.result;
+              return (
+                <div key={i} className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b border-line py-2 text-sm last:border-0 dark:border-slate-800">
+                  <span className="w-52 shrink-0 text-slate-500">
+                    {fieldName(f)}
+                    {f.timepoint && <span className="block text-[11px]">{f.timepoint}</span>}
+                  </span>
+                  <span className="min-w-0 flex-1">{v ? <span className="font-medium text-slate-900 dark:text-white">{v}</span> : <span className="text-slate-400">—</span>}</span>
+                  <StatusPill status={f.status} />
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function PatientPage() {
+  const { id } = useParams();
+  const [params, setParams] = useSearchParams();
+  const { get } = usePatients();
+  const { reviews, app } = useData();
+  const prefs = usePrefs();
+  const rec = id ? get(id) : undefined;
+  useEffect(() => {
+    if (rec) prefs.logVaultRead(`Opened ${rec.patient.nickname}'s record`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  if (!rec) return <NotFound />;
+  const tab = (params.get("tab") as PTab) || "overview";
+  const setTab = (t: PTab) => setParams((p) => { p.set("tab", t); return p; });
+  const dps = decisionPoints(rec);
+  const missing = allFields(rec).filter(isMissing);
+  const c = completeness(rec);
+  const memorial = rec.patient.status === "deceased";
+  const by = valueOf(rec, "birth_year");
+
+  return (
+    <CitationScope>
+      <Banner
+        tone="dark"
+        icon={<UserRound className="h-9 w-9" />}
+        title={rec.patient.nickname}
+        subtitle={[rec.patient.relationship, summaryLine(rec), memorial ? "In memory" : null].filter(Boolean).join(" · ")}
+        actions={
+          <>
+            <Link to={`/patients/${rec.id}/edit`} className="btn-outline">
+              <Pencil className="h-4 w-4" /> Edit details
+            </Link>
+            <Link to={`/search?patient=${rec.id}`} className="btn-primary">
+              <Search className="h-4 w-4" /> Search for {rec.patient.nickname}
+            </Link>
+          </>
+        }
+      >
+        <TabBar<PTab>
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: "overview", label: "Overview" },
+            { id: "details", label: "Details" },
+            { id: "missing", label: `Missing (${missing.length})` },
+            { id: "privacy", label: "Privacy" },
+          ]}
+        />
+      </Banner>
+      <Main
+        right={
+          <>
+            <SideCard title="Profile">
+              <dl className="space-y-1 text-xs">
+                {[
+                  ["Born", by],
+                  ["Sex", valueOf(rec, "sex")],
+                  ["Ancestry", valueOf(rec, "ancestry") ?? valueOf(rec, "race")],
+                  ["Diagnosed", valueOf(rec, "diagnosis_date") ? monthLabel(valueOf(rec, "diagnosis_date")) : null],
+                  ["ALK", valueOf(rec, "alk")],
+                ].map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-2">
+                    <dt className="text-slate-500">{k}</dt>
+                    <dd className="text-right">{v ?? "—"}</dd>
+                  </div>
+                ))}
+              </dl>
+            </SideCard>
+            <SideCard title="Completeness">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                <div className="h-full bg-brand-500" style={{ width: `${c.pct}%` }} />
+              </div>
+              <p className="mt-1.5 text-xs">
+                {c.done} of {c.total} details recorded. More details make matches more specific.
+              </p>
+              <Link to={`/patients/${rec.id}/edit`} className="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                Add details →
+              </Link>
+            </SideCard>
+            {memorial && (
+              <SideCard title="Support">
+                <a href={app.support[0].url} target="_blank" rel="noreferrer" className="link">
+                  {app.support[0].name}
+                </a>
+                <span className="block text-[11px] text-slate-500">{app.support[0].publisher}</span>
+              </SideCard>
+            )}
+          </>
+        }
+      >
+        {tab === "overview" && (
+          <div className="space-y-4">
+            {memorial && (
+              <div className="flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
+                <Flower2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>In memory. Reviews explain what the evidence said at each decision. They never say what should have happened.</span>
+              </div>
+            )}
+            <h2 className="px-3 text-base font-semibold">Decision points</h2>
+            {dps.length === 0 && <p className="px-3 text-sm text-slate-500">Add treatments to see decision points.</p>}
+            <div>
+              {dps.map((d) => {
+                const t = rec.oncology.treatments.find((x) => x.decision_point === d.id);
+                const review = rec.hasReviews ? reviews.decision_points.find((r) => r.id === d.id) : undefined;
+                return (
+                  <PostCard
+                    key={d.id}
+                    avatar={<Avatar label={d.id.replace("DP", "")} tone={t ? "slate" : "emerald"} />}
+                    meta={
+                      <>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{d.title}</span>
+                        {d.date && (
+                          <>
+                            <Dot />
+                            <span>≈ {monthLabel(d.date)}</span>
+                          </>
+                        )}
+                      </>
+                    }
+                    title={t ? `Started ${t.display}` : "What are the options now?"}
+                    href={review ? `/patients/${rec.id}/review/${d.id}` : `/search?patient=${rec.id}&dp=${d.id}`}
+                    flairs={
+                      t ? (
+                        <>
+                          {t.best_response && <Badge>{t.best_response}</Badge>}
+                          <Badge tone={t.stop_reason === "Progression" ? "amber" : "slate"}>{t.stop ? `Stopped ${monthLabel(t.stop)}: ${t.stop_reason.toLowerCase()}` : "Ongoing"}</Badge>
+                        </>
+                      ) : undefined
+                    }
+                    actions={
+                      <>
+                        {review && (
+                          <Link to={`/patients/${rec.id}/review/${d.id}`} className="action">
+                            <ChevronRight className="h-3.5 w-3.5" /> Open review ({review.options.length} options)
+                          </Link>
+                        )}
+                        <Link to={`/search?patient=${rec.id}&dp=${d.id}`} className="action">
+                          <Search className="h-3.5 w-3.5" /> Evidence at this point
+                        </Link>
+                      </>
+                    }
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {tab === "details" && <DetailList rec={rec} />}
+        {tab === "missing" && (
+          <div>
+            <p className="mb-3 flex items-start gap-2 text-sm text-slate-600 dark:text-slate-400">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> These details would change matches and reviews. A pathology or genetic testing report usually has them.
+            </p>
+            {missing.map((f, i) => (
+              <div key={i} className="flex flex-wrap items-start justify-between gap-2 border-b border-line py-2.5 dark:border-slate-800">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium">{fieldName(f)}</div>
+                  {(f.matters_for || f.note) && (
+                    <div className="text-xs text-slate-500">
+                      {f.matters_for ?? f.note}
+                      {f.evidence_claim && <Cite id={f.evidence_claim} />}
+                    </div>
+                  )}
+                </div>
+                <StatusPill status={f.status} />
+                <Link to={`/patients/${rec.id}/edit#${sectionId(GROUPS.find((g) => groupFields(rec, g).includes(f))?.label ?? "")}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  Add
+                </Link>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === "privacy" && (
+          <div className="space-y-5">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-slate-500">
+                <tr>
+                  <th className="py-2 font-medium">Data</th>
+                  <th className="py-2 font-medium">Kept as</th>
+                  <th className="py-2 font-medium">Never kept</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ["Name", `Nickname “${rec.patient.nickname}”`, "Real name"],
+                  ["Age", `Birth year${by ? ` (${by})` : ""}`, "Full date of birth"],
+                  ["Location", "Country", "City, street, ZIP"],
+                  ["Dates", "Month and year", "Exact day"],
+                  ["Identifiers", "Nothing", "Phone, email, record numbers, photos"],
+                ].map((r) => (
+                  <tr key={r[0]} className="border-t border-line dark:border-slate-800">
+                    <td className="py-2 pr-2 font-medium">{r[0]}</td>
+                    <td className="py-2 pr-2">{r[1]}</td>
+                    <td className="py-2 text-slate-500">{r[2]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-sm text-slate-600 dark:text-slate-400">Searches for {rec.patient.nickname} send only general details such as diagnosis, test results, treatment line, sex, and age range. They are never used for trends, sponsors, or model training.</p>
+            <div>
+              <h2 className="mb-2 text-base font-semibold">Activity</h2>
+              <ul className="text-sm">
+                {[...prefs.vaultReads.map((r) => ({ at: r.at, detail: r.what })), ...[...rec.audit_log].reverse().map((e) => ({ at: e.at, detail: e.detail }))].slice(0, 12).map((e, i) => (
+                  <li key={i} className="flex gap-3 border-b border-line py-1.5 last:border-0 dark:border-slate-800">
+                    <span className="w-24 shrink-0 text-xs text-slate-500">{e.at.slice(0, 10)}</span>
+                    <span>{e.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+        <References />
+      </Main>
+    </CitationScope>
+  );
+}
+
+/* ---------- edit / configure ---------- */
+
+function Section({ id, title, children, sub }: { id: string; title: string; children: ReactNode; sub?: string }) {
+  return (
+    <section id={id} className="card scroll-mt-20 p-5">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {sub && <p className="text-xs text-slate-500">{sub}</p>}
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+
+export function EditPatientPage() {
+  const { id } = useParams();
+  const { get, save, remove, restoreMom } = usePatients();
+  const nav = useNavigate();
+  const toast = useToast();
+  const rec = id ? get(id) : undefined;
+  const [draft, setDraft] = useState<PatientRecord | undefined>(() => (rec ? structuredClone(rec) : undefined));
+  useEffect(() => {
+    const h = window.location.hash.split("#").pop();
+    if (h) setTimeout(() => document.getElementById(h)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, []);
+  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(rec), [draft, rec]);
+  if (!rec || !draft) return <NotFound />;
+  const setPatient = (patch: Partial<PatientRecord["patient"]>) => setDraft({ ...draft, patient: { ...draft.patient, ...patch } });
+  const input = "w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
+  const changed = () => {
+    const before = allFields(rec);
+    const n = allFields(draft).filter((f, i) => JSON.stringify(f) !== JSON.stringify(before[i])).length;
+    const tx = JSON.stringify(draft.oncology.treatments) !== JSON.stringify(rec.oncology.treatments);
+    return [n ? `${n} detail${n > 1 ? "s" : ""} updated` : "", tx ? "treatments updated" : ""].filter(Boolean).join(", ") || "Profile updated";
+  };
+  const onSave = () => {
+    save(draft, changed());
+    toast("Saved");
+    nav(`/patients/${rec.id}?tab=details`);
+  };
+  const jump = (sid: string) => document.getElementById(sid)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  return (
+    <Main
+      right={
+        <>
+          <SideCard title="Sections">
+            <nav className="space-y-0.5">
+              {["profile", ...SECTIONS.map(sectionId), "treatments"].map((sid, i) => (
+                <button key={sid} onClick={() => jump(sid)} className="block w-full rounded-lg px-2 py-1 text-left text-sm hover:bg-soft dark:hover:bg-slate-800">
+                  {i === 0 ? "Profile" : sid === "treatments" ? "Treatments" : SECTIONS[i - 1]}
+                </button>
+              ))}
+            </nav>
+          </SideCard>
+          <SideCard title="How details are used">
+            <p className="text-xs">Matches, eligibility checks, and missing-data flags update as soon as you save. “Not recorded” is never treated as a negative result.</p>
+          </SideCard>
+        </>
+      }
+    >
+      <Link to={`/patients/${rec.id}`} className="inline-flex items-center gap-1 text-xs text-slate-500 hover:underline">
+        <ArrowLeft className="h-3 w-3" /> {rec.patient.nickname}
+      </Link>
+      <h1 className="mt-1 text-xl font-bold">Edit {rec.patient.nickname}'s details</h1>
+      <p className="text-sm text-slate-500">Changes are private to you and logged in {rec.patient.nickname}'s activity.</p>
+
+      <div className="mt-4 space-y-4 pb-20">
+        <Section id="profile" title="Profile">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-xs text-slate-500">
+              Nickname
+              <input value={draft.patient.nickname} onChange={(e) => setPatient({ nickname: e.target.value })} className={input} />
+            </label>
+            <label className="text-xs text-slate-500">
+              Relationship
+              <select value={draft.patient.relationship} onChange={(e) => setPatient({ relationship: e.target.value })} className={input}>
+                <option value="">Choose</option>
+                {[...new Set([draft.patient.relationship, ...RELATIONSHIPS])].filter(Boolean).map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-slate-500">
+              Status
+              <select value={draft.patient.status} onChange={(e) => setPatient({ status: e.target.value, review_mode: e.target.value === "deceased" ? "retrospective" : "current" })} className={input}>
+                <option value="living">Living</option>
+                <option value="deceased">In memory</option>
+              </select>
+            </label>
+          </div>
+        </Section>
+
+        {SECTIONS.map((label) => (
+          <Section key={label} id={sectionId(label)} title={label}>
+            {GROUPS.filter((g) => g.label === label)
+              .flatMap((g) => groupFields(draft, g))
+              .map((f, i) => (
+                <FieldRow key={`${f.key}-${i}`} f={f} onChange={(n) => setDraft(updateField(draft, f.key ?? "", n))} />
+              ))}
+          </Section>
+        ))}
+
+        <Section id="treatments" title="Treatments" sub="In the order given. Each treatment is a decision point.">
+          <TreatmentEditor value={draft.oncology.treatments} onChange={(t) => setDraft({ ...draft, oncology: { ...draft.oncology, treatments: t } })} />
+        </Section>
+
+        <Section id="remove" title={rec.id === "mom" ? "Reset" : "Remove patient"}>
+          {rec.id === "mom" ? (
+            <button
+              onClick={() => {
+                restoreMom();
+                toast("Mom's demo record restored");
+                nav("/patients/mom");
+              }}
+              className="btn-outline"
+            >
+              <RotateCcw className="h-4 w-4" /> Restore the original demo record
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                remove(rec.id);
+                toast(`${rec.patient.nickname} removed`);
+                nav("/patients");
+              }}
+              className="btn-outline !border-rose-200 !text-rose-700"
+            >
+              <Trash2 className="h-4 w-4" /> Remove {rec.patient.nickname}
+            </button>
+          )}
+        </Section>
+      </div>
+
+      <div className={cx("fixed inset-x-0 bottom-14 z-50 border-t border-line bg-white/95 px-4 py-2.5 backdrop-blur transition lg:bottom-0 lg:left-64 dark:border-slate-800 dark:bg-[#0b1416]/95", dirty ? "translate-y-0" : "pointer-events-none translate-y-full opacity-0")}>
+        <div className="mx-auto flex max-w-[1120px] items-center justify-end gap-2">
+          <span className="mr-auto text-sm text-slate-500">You have unsaved changes</span>
+          <button onClick={() => setDraft(structuredClone(rec))} className="btn-ghost">
+            Discard
+          </button>
+          <button onClick={onSave} className="btn-primary">
+            Save changes
+          </button>
+        </div>
+      </div>
+    </Main>
+  );
+}
