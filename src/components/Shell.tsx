@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
@@ -117,9 +117,47 @@ function useSavedItems(): { id: string; label: string; to?: string; href?: strin
   });
 }
 
+// A menu link with an "x" that removes it. The x shows on hover or focus with a mouse, and always on touch layouts.
+function RemovableRow({ icon: Icon, label, title, to, href, removeLabel, onRemove }: { icon: ComponentType<{ className?: string }>; label: string; title?: string; to?: string; href?: string; removeLabel: string; onRemove: () => void }) {
+  const cls = "flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-sm text-slate-900 dark:text-slate-200";
+  const body = (
+    <>
+      <Icon className="h-5 w-5 shrink-0 stroke-[1.6]" />
+      <span className="truncate">{label}</span>
+    </>
+  );
+  return (
+    <div className="group flex items-center rounded-lg pr-1.5 hover:bg-soft dark:hover:bg-slate-900">
+      {to ? (
+        <Link to={to} title={title} className={cls}>
+          {body}
+        </Link>
+      ) : (
+        <a href={href} target="_blank" rel="noreferrer" title={title} className={cls}>
+          {body}
+        </a>
+      )}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onRemove();
+        }}
+        aria-label={removeLabel}
+        title={removeLabel}
+        className="ml-1 shrink-0 rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
 function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
   const prefs = usePrefs();
   const saved = useSavedItems();
+  const { toggle } = useSaved();
   return (
     <nav aria-label="Main" className="flex h-full flex-col overflow-y-auto px-3 py-3 scrollbar-thin" onClick={onNavigate}>
       <div className="pb-2">
@@ -135,33 +173,17 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <Section title="Saved">
         {prefs.savedSearches.map((s) => (
-          <Link key={s.id} to={savedSearchHref(s)} title="Saved search" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
-            <Bookmark className="h-5 w-5 shrink-0 stroke-[1.6]" />
-            <span className="truncate">{s.label}</span>
-          </Link>
+          <RemovableRow key={s.id} icon={Bookmark} label={s.label} title="Saved search" to={savedSearchHref(s)} removeLabel={`Remove saved search ${s.label}`} onRemove={() => prefs.removeSavedSearch(s.id)} />
         ))}
         {!prefs.savedSearches.length && !saved.length && <p className="px-4 py-1 text-xs text-slate-500">Nothing saved yet. Use Save on a search or a page to keep it here.</p>}
-        {saved.map((s) =>
-          s.to ? (
-            <Link key={s.id} to={s.to} title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
-              <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
-              <span className="truncate">{s.label}</span>
-            </Link>
-          ) : (
-            <a key={s.id} href={s.href} target="_blank" rel="noreferrer" title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
-              <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
-              <span className="truncate">{s.label}</span>
-            </a>
-          ),
-        )}
+        {saved.map((s) => (
+          <RemovableRow key={s.id} icon={BookmarkCheck} label={s.label} title="Saved item" to={s.to} href={s.href} removeLabel={`Remove saved item ${s.label}`} onRemove={() => toggle(s.id)} />
+        ))}
       </Section>
       {prefs.history.length > 0 && (
         <Section title="Recent">
           {prefs.history.slice(0, 5).map((h) => (
-            <Link key={h.at} to={`/search?q=${encodeURIComponent(h.q)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
-              <Search className="h-5 w-5 shrink-0 stroke-[1.6]" />
-              <span className="truncate">{h.q}</span>
-            </Link>
+            <RemovableRow key={h.at} icon={Search} label={h.q} to={`/search?q=${encodeURIComponent(h.q)}`} removeLabel={`Remove recent search ${h.q}`} onRemove={() => prefs.removeHistory(h.at)} />
           ))}
         </Section>
       )}

@@ -185,15 +185,20 @@ export function HomePage() {
                     <Link to={`/search?q=${encodeURIComponent(h.q)}`} className="truncate hover:underline">
                       {h.q}
                     </Link>
-                    <button
-                      onClick={() => {
-                        prefs.toggleSavedSearch({ q: h.q, label: h.q });
-                        toast("Search saved");
-                      }}
-                      className="action shrink-0"
-                    >
-                      <Bookmark className="h-3.5 w-3.5" /> Save
-                    </button>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button
+                        onClick={() => {
+                          prefs.toggleSavedSearch({ q: h.q, label: h.q });
+                          toast("Search saved");
+                        }}
+                        className="action"
+                      >
+                        <Bookmark className="h-3.5 w-3.5" /> Save
+                      </button>
+                      <button onClick={() => prefs.removeHistory(h.at)} aria-label={`Remove recent search ${h.q}`} title="Remove from recent searches" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
                   </li>
                 ))}
               </ul>
