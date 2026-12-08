@@ -7,6 +7,8 @@ import { ClaimCard, Cite, References } from "../components/evidence";
 import { Badge, cx, Disclaimer, Notice } from "../components/ui";
 import type { Trial } from "../lib/types";
 import { Demographics } from "./Drug";
+import { SideEffectsPanel } from "../components/SideEffects";
+import { trialSideEffects } from "../lib/sideEffects";
 import { NotFound } from "./NotFound";
 
 type TabId = "overview" | "eligibility" | "people" | "safety" | "results";
@@ -200,6 +202,7 @@ export function TrialPage() {
               </dl>
               <p className="mt-3 text-[11px] text-slate-500">Registry record last updated {monthLabel(t.dates.last_update)}; retrieved {dayLabel(t.retrieved_at.slice(0, 10))}.</p>
             </SideCard>
+            <SideEffectsPanel status={trialSideEffects(t)} />
             <Disclaimer />
           </>
         }

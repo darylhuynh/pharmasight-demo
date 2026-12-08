@@ -5,6 +5,8 @@ import { CitationScope, monthLabel } from "../lib/claims";
 import { Banner, Main, SideCard } from "../components/Shell";
 import { ClaimCard, References, TemplateText } from "../components/evidence";
 import { KeyFacts } from "../components/KeyFacts";
+import { SideEffectsPanel } from "../components/SideEffects";
+import { drugSideEffects } from "../lib/sideEffects";
 import { Disclaimer, Notice } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -28,6 +30,7 @@ export function OptionPage() {
       <Main
         right={
           <>
+            <SideEffectsPanel status={drugSideEffects(o)} />
             {(o.trials?.length ?? 0) > 0 && (
               <SideCard title="Trials">
                 {o.trials!.map((t) => (
@@ -60,9 +63,12 @@ export function OptionPage() {
             <KeyFacts drug={o} />
           </div>
         ) : (
-          <p className="mt-2 text-base leading-relaxed">
-            <TemplateText t={o.plain!} />
-          </p>
+          <>
+            <p className="mt-2 text-base leading-relaxed">
+              <TemplateText t={o.plain!} />
+            </p>
+            <SideEffectsPanel status={drugSideEffects(o)} className="mt-3 xl:hidden" />
+          </>
         )}
         {id === "palliative" && (
           <div className="mt-3">

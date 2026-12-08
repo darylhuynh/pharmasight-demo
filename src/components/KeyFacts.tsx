@@ -1,5 +1,6 @@
 import { Activity, CircleDollarSign, Clock, OctagonX, Pill, Shuffle, Stethoscope, TriangleAlert, Users } from "lucide-react";
 import type { Drug, KeyFact } from "../lib/types";
+import { drugSideEffects } from "../lib/sideEffects";
 import { TemplateText } from "./evidence";
 
 export const KEY_FACT_LABEL: Record<KeyFact, string> = {
@@ -27,7 +28,12 @@ const ICON: Record<KeyFact, typeof Activity> = {
 };
 
 export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string>> {
-  return drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {});
+  const facts = { ...(drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {})) };
+  if (!facts.side_effects) {
+    const s = drugSideEffects(drug);
+    facts.side_effects = `${s.label}. ${s.detail}`;
+  }
+  return facts;
 }
 
 export function KeyFacts({ drug, first }: { drug: Drug; first?: KeyFact }) {

@@ -15,6 +15,8 @@ import { Cite, MatchReasons, References, TemplateText } from "../components/evid
 import { Badge, cx, Disclaimer, MatchPill, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
 import { KeyFacts } from "../components/KeyFacts";
 import { SearchWithin } from "../components/SearchWithin";
+import { SideEffectsBadge } from "../components/SideEffects";
+import { drugSideEffects, trialSideEffects } from "../lib/sideEffects";
 
 const TABS = [
   { id: "all", label: "All", types: [] as string[] },
@@ -123,6 +125,8 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       flairs={
         <>
           {d.type === "treatment" && !d.id.startsWith("option-") && <Badge tone="emerald">FDA-approved</Badge>}
+          {TREAT_TYPES.includes(d.type) && drug && <SideEffectsBadge status={drugSideEffects(drug)} />}
+          {d.type === "trial" && trials[d.id] && <SideEffectsBadge status={trialSideEffects(trials[d.id])} />}
           {(d.type === "trial" || d.type === "publication") && drug?.brand && (
             <Badge tone="brand" title={`${drug.brand} is the brand name of ${drug.name.toLowerCase()}`}>
               <Pill className="h-3 w-3" /> {drug.brand} ({drug.name.toLowerCase()})

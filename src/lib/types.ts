@@ -150,6 +150,7 @@ export interface Drug {
   approvals?: Approval[];
   at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string }[];
   key_facts?: Partial<Record<KeyFact, string>> | null;
+  side_effects_status?: { level: string; text: string } | null;
   trial_results?: {
     trial: string;
     label: string;

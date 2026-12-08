@@ -10,6 +10,8 @@ import type { Claim, Drug, Trial } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Cite, IconArray, References, TemplateText } from "../components/evidence";
 import { KeyFacts } from "../components/KeyFacts";
+import { SideEffectsPanel } from "../components/SideEffects";
+import { drugSideEffects } from "../lib/sideEffects";
 import { Aid, Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -576,6 +578,7 @@ export function DrugPage() {
                 </div>
               </dl>
             </SideCard>
+            <SideEffectsPanel status={drugSideEffects(drug)} />
             {inMom && (
               <SideCard title="In Mom's history">
                 <p>
