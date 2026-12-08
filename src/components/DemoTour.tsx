@@ -6,16 +6,28 @@ import { cx } from "./ui";
 
 export const TOUR_QUERY = "ALK+ NSCLC stage IV 63F Chinese progressed on alectinib, brain mets";
 
-const STEPS: { route: string; title: string; body: string }[] = [
-  { route: "/", title: "Irene's home feed", body: "For you follows the searches she saves; Everywhere follows her search history. Each post has a short summary from its source." },
-  { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Search the way people talk", body: "Her words become editable filters. The summary covers treatments (dose, side effects, follow-up, cost), trials, papers, and FDA updates. Click the stats on the right to filter." },
-  { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Edit a filter", body: "Remove “After alectinib” and alectinib moves from the “Not a match” list to the top. Click any [number] to see the source." },
-  { route: "/drug/lorlatinib?tab=results", title: "Detailed trial results", body: "Pick a trial to see every reported outcome, results by sex, race, and age, and the data date." },
-  { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages were enrolled, compared with Mom." },
-  { route: "/drug/trastuzumab-deruxtecan?tab=safety", title: "Side effects", body: "The boxed warning and the full side-effect table from the FDA label." },
+// cite opens that claim's source drawer (?cite=); focus scrolls to an element id after the page loads.
+interface Step {
+  route: string;
+  title: string;
+  body: string;
+  focus?: string;
+  cite?: boolean;
+}
+
+const SEARCH = `/search?q=${encodeURIComponent(TOUR_QUERY)}`;
+
+const STEPS: Step[] = [
+  { route: SEARCH, title: "Search the way you'd ask", body: "Irene types Mom's situation in her own words, and it becomes filters she can edit. The summary covers treatments, trials, papers, and FDA updates." },
+  { route: SEARCH, title: "Edit a filter", body: "Remove “After alectinib” and alectinib moves from the “Not a match” list to the top." },
+  { route: "/drug/lorlatinib?cite=crown-5y", cite: true, title: "Every number has a source", body: "Each [number] opens the quoted passage, the source document, and its date. Every number is re-checked against a saved copy of the source on every build." },
+  { route: "/drug/alectinib?tab=results&cite=alex-label-pfs-irc-hr", cite: true, title: "Sources that disagree are flagged", body: "The FDA label and ClinicalTrials.gov report different hazard ratios for the same ALEX analysis. The label value is shown, flagged, while a reviewer checks." },
+  { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages each trial enrolled, compared with Mom." },
   { route: "/patients/mom/edit", title: "Set up a virtual patient", body: "Enter or change Mom's details. Only a nickname, birth year, and month-and-year dates are stored." },
   { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "What happened, why it stopped, and what the published evidence said about every option at the time, including comfort care." },
+  { route: "/patients/mom/review/DP3?view=today", focus: "known-today", title: "Evidence changes after a decision", body: "The review counts only what was public on the decision date. “Known today” adds later results, such as DESTINY-Lung02's final response rate, each with its own date." },
   { route: "/community?view=browse", title: "Communities", body: "Join the communities that fit, then read and reply to posts. Facts in posts link to the same cited evidence." },
+  { route: "/", title: "Irene's home feed", body: "Follow a topic or save a search, and new trials, papers, and FDA updates that match appear in For you." },
 ];
 
 export function DemoTour() {
@@ -26,6 +38,8 @@ export function DemoTour() {
     setStep(i);
     nav(STEPS[i].route);
     window.scrollTo({ top: 0 });
+    const focus = STEPS[i].focus;
+    if (focus) setTimeout(() => document.getElementById(focus)?.scrollIntoView({ behavior: "smooth", block: "start" }), 500);
   };
   const close = () => {
     setStep(null);
@@ -41,7 +55,7 @@ export function DemoTour() {
   }
   const s = STEPS[step];
   return (
-    <div className="animate-in fixed bottom-16 right-3 z-40 w-[300px] rounded-xl border border-line bg-white p-3 shadow-pop lg:bottom-4 lg:right-4 dark:border-slate-700 dark:bg-slate-900">
+    <div className={cx("animate-in fixed bottom-16 w-[300px] rounded-xl border border-line bg-white p-3 shadow-pop lg:bottom-4 dark:border-slate-700 dark:bg-slate-900", s.cite ? "left-3 z-[60] lg:left-4" : "right-3 z-40 lg:right-4")}>
       <div className="flex items-start justify-between gap-2">
         <div className="text-xs text-slate-500">
           {step + 1} of {STEPS.length}

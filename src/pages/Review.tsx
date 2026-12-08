@@ -1,16 +1,16 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarClock, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, History, Info, MapPin, Search, TriangleAlert } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, ListChecks, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
-import { CitationScope, dayLabel, fmtValue, monthLabel, pick } from "../lib/claims";
+import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick } from "../lib/claims";
 import { term } from "../lib/vocab";
 import { evaluate } from "../lib/eligibility";
 import { allFields, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
 import { MATCH_LABEL, recordChecks, type RecordCheckRow } from "../lib/recordChecks";
 import { DecisionSummary, draftFor, useTreatmentNotes } from "../components/DecisionSummary";
 import { chipsFromFacets } from "../lib/interpret";
-import type { Review, ReviewCell, ReviewOption } from "../lib/types";
+import type { Claim, EvidencePanel, Review, ReviewCell, ReviewOption, StandsOut } from "../lib/types";
 import { Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
 import { Aid, Badge, cx, Disclaimer, Notice, Segmented, useToast } from "../components/ui";
@@ -33,10 +33,55 @@ function EligPill({ result }: { result: string }) {
   );
 }
 
-function Cell({ c, mode }: { c: ReviewCell; mode: "then" | "today" }) {
+type Mode = "then" | "today";
+
+// A template as plain text (values and dates, no citation marks), for hover titles.
+function plainTemplate(t: string | null | undefined, claims: Record<string, Claim>): string {
+  if (!t) return "";
+  return parseTemplate(t, claims).map((p) => (p.kind === "cite" ? "" : p.kind === "quote" ? `“${p.text}”` : p.text)).join("").replace(/\s+/g, " ").trim();
+}
+
+function cellValue(claim: Claim, c: ReviewCell): string {
+  if (c.fmt === "text") return "Reported";
+  const { value, ci } = pick(claim, c.selector ?? "");
+  return fmtValue(value, ci, c.fmt ?? "raw");
+}
+
+function ChangedNote({ since, children }: { since: string; children: ReactNode }) {
+  return (
+    <span className="mt-1 block rounded-md border border-amber-200 bg-amber-50/70 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100">
+      <span className="font-semibold">Changed since {since}</span>
+      <span className="block">{children}</span>
+    </span>
+  );
+}
+
+function Cell({ c, mode, since }: { c: ReviewCell; mode: Mode; since: string }) {
   const { claims } = useData();
   if (!c.claim) return <span className="text-xs text-slate-400">{c.missing ? "No result found" : "—"}</span>;
   if (mode === "then" && !c.available_then) return <span className="text-[11px] text-slate-400">Published {monthLabel(c.available_from)}</span>;
+  if (mode === "today" && c.today) {
+    const now = claims[c.today.claim];
+    return (
+      <span>
+        <strong className="tabular-nums text-slate-900 dark:text-white">{cellValue(now, c)}</strong>
+        <Cite id={now.id} />
+        {c.today.changed && (
+          <ChangedNote since={since}>
+            {c.today.history.map((h) => {
+              const hc = claims[h.claim];
+              return (
+                <span key={h.claim} className="block">
+                  {cellValue(hc, c)} ({(h.cutoff ?? "").replace(/ \(.*\)$/, "") || hc.source.source_name}, {hc.source.source_name}, {monthLabel(h.available_from)}
+                  {h.claim === c.claim ? "; used in the review at the time" : ""})<Cite id={h.claim} />
+                </span>
+              );
+            })}
+          </ChangedNote>
+        )}
+      </span>
+    );
+  }
   const claim = claims[c.claim];
   const val = c.fmt === "text" ? "Reported" : (() => {
     const { value, ci } = pick(claim, c.selector ?? "");
@@ -142,18 +187,40 @@ function PanelField({ label, children }: { label: string; children: ReactNode })
 }
 
 // Same six fields for every option, as of the decision date (design 6.2). Information only: no ranking words or scores.
-function EvidencePanelCard({ o, r, rec }: { o: ReviewOption; r: Review; rec: PatientRecord }) {
-  const { fda, strength, head_to_head, guideline, latest, fit } = o.panel;
+// What differs between the panel at the decision date and today, compared on meaning (not on "as of" wording).
+function panelChanges(then: EvidencePanel, now: EvidencePanel) {
+  return {
+    fda: then.fda.status !== now.fda.status,
+    strength: then.strength.level !== now.strength.level || (then.strength.patients ?? null) !== (now.strength.patients ?? null),
+    head_to_head: then.head_to_head.items.map((i) => i.with).join() !== now.head_to_head.items.map((i) => i.with).join(),
+    latest: then.latest.date !== now.latest.date,
+  };
+}
+
+function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOption; r: Review; rec: PatientRecord; mode: Mode; open: boolean; onToggle: () => void }) {
+  const then = o.panel;
+  const panel = mode === "today" ? o.panel_today : o.panel;
+  const changed = mode === "today" ? panelChanges(then, o.panel_today) : null;
+  const { fda, strength, head_to_head, guideline, latest, fit } = panel;
+  const since = r.evidence_date_label;
   const elig = fit.eligibility.map((e) => ({ ...e, ...evaluate(e.claim, rec, r.id, e) }));
+  const anyChange = changed && Object.values(changed).some(Boolean);
   return (
-    <li className={cx("rounded-xl border px-4 py-2", o.chosen ? "border-ai-200 dark:border-ai-700/50" : "border-line dark:border-slate-800")}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line py-1.5 dark:border-slate-800">
+    <li id={`card-${o.id}`} className={cx("scroll-mt-20 rounded-xl border px-4 py-2", o.chosen ? "border-ai-200 dark:border-ai-700/50" : "border-line dark:border-slate-800")}>
+      <div className={cx("flex flex-wrap items-baseline justify-between gap-2 py-1.5", open && "border-b border-line dark:border-slate-800")}>
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+          <button onClick={onToggle} aria-expanded={open} className="mr-1 inline-flex align-middle text-slate-400 hover:text-slate-700" aria-label={open ? `Collapse ${o.name}` : `Expand ${o.name}`}>
+            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
           {o.page ? <Link to={o.page} className="hover:underline">{o.name}</Link> : o.name}
           {o.chosen && <span className="font-normal text-slate-500"> (chosen)</span>}
         </h3>
-        {!o.chosen && <span className="text-xs text-slate-500">{o.category}</span>}
+        <span className="flex items-center gap-2 text-xs text-slate-500">
+          {anyChange && <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Changed since {since}</span>}
+          {!o.chosen && o.category}
+        </span>
       </div>
+      {open && (
       <dl className="divide-y divide-line dark:divide-slate-800">
         <PanelField label="FDA status">
           <span className="font-medium">{fda.status}</span>
@@ -163,6 +230,7 @@ function EvidencePanelCard({ o, r, rec }: { o: ReviewOption; r: Review; rec: Pat
             </span>
           )}
           {fda.detail && <span className="block text-xs text-slate-500">{fda.detail}</span>}
+          {changed?.fda && <ChangedNote since={since}>At the time: {then.fda.status}</ChangedNote>}
         </PanelField>
         <PanelField label="Strength of evidence">
           {strength.level ? (
@@ -175,6 +243,12 @@ function EvidencePanelCard({ o, r, rec }: { o: ReviewOption; r: Review; rec: Pat
           ) : (
             <span className="text-slate-500">{strength.text}</span>
           )}
+          {changed?.strength && (
+            <ChangedNote since={since}>
+              At the time: {then.strength.level ? `${then.strength.level}${then.strength.patients ? `, ${then.strength.patients} patients` : ""}` : then.strength.text}
+              {then.strength.claim && <Cite id={then.strength.patients_source?.claim ?? then.strength.claim} />}
+            </ChangedNote>
+          )}
         </PanelField>
         <PanelField label="Head-to-head comparison">
           {head_to_head.items.length ? (
@@ -186,11 +260,19 @@ function EvidencePanelCard({ o, r, rec }: { o: ReviewOption; r: Review; rec: Pat
           ) : (
             <span className="text-slate-500">{head_to_head.text}</span>
           )}
+          {changed?.head_to_head && (
+            <ChangedNote since={since}>
+              At the time: {then.head_to_head.items.length ? then.head_to_head.items.map((h) => <TemplateText key={h.with} t={h.text} />) : then.head_to_head.text}
+            </ChangedNote>
+          )}
         </PanelField>
         <PanelField label="Guideline status">
           <span className="text-slate-500">{guideline}</span>
         </PanelField>
-        <PanelField label="Latest data">{latest.text ? <TemplateText t={latest.text} /> : <span className="text-slate-500">{latest.none}</span>}</PanelField>
+        <PanelField label="Latest data">
+          {latest.text ? <TemplateText t={latest.text} /> : <span className="text-slate-500">{latest.none}</span>}
+          {changed?.latest && <ChangedNote since={since}>At the time: {then.latest.text ? <TemplateText t={then.latest.text} /> : then.latest.none}</ChangedNote>}
+        </PanelField>
         <PanelField label={`Fit to ${rec.patient.nickname}'s profile`}>
           {elig.length ? (
             <ul className="space-y-1.5">
@@ -212,7 +294,131 @@ function EvidencePanelCard({ o, r, rec }: { o: ReviewOption; r: Review; rec: Pat
           )}
         </PanelField>
       </dl>
+      )}
     </li>
+  );
+}
+
+const FDA_SHORT: Record<string, string> = {
+  "Approved by the FDA for this use": "Approved, this use",
+  "Approved, but for a different use": "Approved, other use",
+  "Only available in clinical trials": "Trials only",
+  "Not yet approved at the time": "Not yet approved",
+  "FDA status not in the sources collected": "Not in sources",
+  "Not a drug treatment": "Not a drug",
+};
+const shortLevel = (level: string) => level.replace(/ trial$| study$/, "").replace("(dose-comparison) ", "");
+
+// One row per option with the panel fields in short form; full wording on hover. Information only: no ranking.
+function GlanceGrid({ r, rec, mode, onPick }: { r: Review; rec: PatientRecord; mode: Mode; onPick: (id: string) => void }) {
+  const { claims } = useData();
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
+      <table className="w-full min-w-[640px] text-left text-xs">
+        <thead className="bg-soft text-[11px] text-slate-500 dark:bg-slate-900">
+          <tr>
+            <th className="px-3 py-2 font-medium">Option</th>
+            <th className="px-2 py-2 font-medium">FDA status</th>
+            <th className="px-2 py-2 font-medium">Strength of evidence</th>
+            <th className="px-2 py-2 font-medium">Head-to-head</th>
+            <th className="px-2 py-2 font-medium">Latest data</th>
+            <th className="px-2 py-2 font-medium">Fit to {rec.patient.nickname}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.groups.map((g) => (
+            <Fragment key={g.id}>
+              <tr className="border-t border-line bg-soft/60 dark:border-slate-800 dark:bg-slate-900/60">
+                <td colSpan={6} className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{g.label}</td>
+              </tr>
+              {g.options.map((oid) => r.options.find((x) => x.id === oid)!).map((o) => {
+            const p = mode === "today" ? o.panel_today : o.panel;
+            const ch = mode === "today" ? panelChanges(o.panel, o.panel_today) : null;
+            const fit = p.fit.eligibility.map((e) => evaluate(e.claim, rec, r.id, e).result);
+            const n = (k: string) => fit.filter((x) => x === k).length;
+            const mark = (on?: boolean) => on && <span title={`Changed since ${r.evidence_date_label}`} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />;
+            const strengthFull = p.strength.level ? `${p.strength.level}${p.strength.patients ? `, ${p.strength.patients} patients` : ""}` : p.strength.text ?? "";
+            const h2hFull = p.head_to_head.items.length ? p.head_to_head.items.map((h) => plainTemplate(h.text, claims)).join(" ") : p.head_to_head.text ?? "";
+            return (
+              <tr key={o.id} onClick={() => onPick(o.id)} className={cx("cursor-pointer border-t border-line align-top hover:bg-soft dark:border-slate-800 dark:hover:bg-slate-900", o.chosen && "bg-ai-50/40 dark:bg-ai-700/10")}>
+                <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">
+                  {o.name}
+                  {o.chosen && <span className="font-normal text-slate-500"> (chosen)</span>}
+                </td>
+                <td className="px-2 py-2" title={[p.fda.status, plainTemplate(p.fda.text, claims), p.fda.detail].filter(Boolean).join(" ")}>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap"><Landmark className="h-3.5 w-3.5 text-slate-400" />{FDA_SHORT[p.fda.status] ?? p.fda.status}</span>
+                  {mark(ch?.fda)}
+                </td>
+                <td className="px-2 py-2" title={strengthFull}>
+                  {p.strength.level ? shortLevel(p.strength.level) : <span className="text-slate-400">No results</span>}
+                  {p.strength.patients ? <span className="text-slate-500"> · {p.strength.patients}</span> : null}
+                  {mark(ch?.strength)}
+                </td>
+                <td className="px-2 py-2" title={h2hFull}>
+                  <span className="inline-flex items-center gap-1"><GitCompare className="h-3.5 w-3.5 text-slate-400" />{p.head_to_head.items.length ? "Yes" : "No"}</span>
+                  {mark(ch?.head_to_head)}
+                </td>
+                <td className="whitespace-nowrap px-2 py-2" title={p.latest.text ? plainTemplate(p.latest.text, claims) : p.latest.none ?? ""}>
+                  {p.latest.date ? monthLabel(p.latest.date) : <span className="text-slate-400">None</span>}
+                  {mark(ch?.latest)}
+                </td>
+                <td className="whitespace-nowrap px-2 py-2" title={fit.length ? `Trial entry criteria: ${n("meets")} met, ${n("does not meet")} not met, ${n("unknown")} unknown` : p.fit.none ?? ""}>
+                  {fit.length ? (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="inline-flex items-center gap-0.5"><CircleCheck className="h-3.5 w-3.5 text-slate-400" />{n("meets")}</span>
+                      <span className="inline-flex items-center gap-0.5"><CircleX className="h-3.5 w-3.5 text-slate-400" />{n("does not meet")}</span>
+                      <span className="inline-flex items-center gap-0.5"><CircleHelp className="h-3.5 w-3.5 text-slate-400" />{n("unknown")}</span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Not checked</span>
+                  )}
+                </td>
+              </tr>
+            );
+              })}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StandsOutList({ items, onToday }: { items: StandsOut[]; onToday: () => void }) {
+  if (!items.length) return null;
+  return (
+    <div className="rounded-xl border border-line p-3 dark:border-slate-800">
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
+        <Sparkles className="h-4 w-4 text-slate-400" /> What stands out
+      </h3>
+      <ul className="mt-1.5 space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
+        {items.map((f) => (
+          <li key={f.rule} className="flex gap-2">
+            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" />
+            <span className="min-w-0">
+              {f.label && <span className="font-semibold text-slate-900 dark:text-white">{f.label}: </span>}
+              {f.rule === "published-later" && <span className="font-semibold">{f.n} </span>}
+              <TemplateText t={f.text} />
+              {f.entries && (
+                <span className="mt-0.5 block">
+                  {f.entries.map((e) => (
+                    <span key={e.option} className="block">
+                      {e.option}: {e.level.charAt(0).toLowerCase() + e.level.slice(1)} on {e.endpoints.join(" and ")}
+                      <TemplateText t={e.cites} />
+                    </span>
+                  ))}
+                </span>
+              )}
+              {f.link === "today" && (
+                <button onClick={onToday} className="ml-1 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  Show what is known today
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -273,7 +479,15 @@ export function ReviewPage() {
   const { reviews, claims, app, vault } = useData();
   const { get } = usePatients();
   const prefs = usePrefs();
-  const [mode, setMode] = useState<"then" | "today">("then");
+  const [params] = useSearchParams();
+  // ?view=today opens the "What is known today" view (used by the guided demo).
+  const [mode, setMode] = useState<Mode>(params.get("view") === "today" ? "today" : "then");
+  const view = params.get("view");
+  useEffect(() => {
+    if (view === "today" || view === "then") setMode(view);
+  }, [view]);
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [showOthers, setShowOthers] = useState(false);
   const rec = get(id);
   const r = reviews.decision_points.find((x) => x.id === dp);
   const facets = useMemo(() => (rec && dp ? chipsFromFacets(searchFacets(rec, dp)) : []), [rec, dp]);
@@ -294,6 +508,16 @@ export function ReviewPage() {
   const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
   const draft = txIndex >= 0 ? draftFor(rec, txIndex, vault.oncology.treatments, r.story) : { story: r.story, cited: true };
   const name = rec.patient.nickname;
+  const isOpen = (o: ReviewOption) => opened[o.id] ?? !!o.chosen;
+  const toggle = (o: ReviewOption) => setOpened((m) => ({ ...m, [o.id]: !isOpen(o) }));
+  const openCard = (oid: string) => {
+    setOpened((m) => ({ ...m, [oid]: true }));
+    setTimeout(() => document.getElementById(`card-${oid}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+  const showToday = () => {
+    setMode("today");
+    setTimeout(() => document.getElementById("known-today")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
 
   return (
     <CitationScope>
@@ -349,24 +573,53 @@ export function ReviewPage() {
           </div>
         </div>
 
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft p-2.5 dark:bg-slate-900">
+          <span className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <CalendarClock className="h-4 w-4 text-ai-600" />
+            {mode === "then" ? `Only evidence public by ${r.evidence_date_label} is used.` : `Showing what is known in ${r.today_label}.`}
+          </span>
+          <Segmented value={mode} onChange={setMode} options={[{ id: "then", label: "Evidence at the time" }, { id: "today", label: "What is known today" }]} />
+        </div>
+        {mode === "today" && (
+          <div className="mt-2">
+            <Notice tone="amber" title={`What is known today (${r.today_label}): a separate view`}>
+              The review of this decision stays anchored to {r.evidence_date_label} and uses only evidence public then. This view adds later results; values that differ are marked “Changed since {r.evidence_date_label}”. Switch back with “Evidence at the time”.
+            </Notice>
+          </div>
+        )}
+
         <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
           <h2 className="mb-2 text-base font-semibold">What happened</h2>
           {txIndex >= 0 ? <DecisionSummary rec={rec} index={txIndex} draft={draft.story} cited={draft.cited} /> : <p className="text-sm text-slate-500">This treatment is no longer in {name}'s record.</p>}
         </section>
 
         <section className="mt-4">
-          <h2 className="text-base font-semibold">Where each option stood in {r.evidence_date_label}</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Sorted by strength of evidence, not by which is best. FDA status comes first, then strength of evidence, then how recent the data are. Only evidence public by {r.evidence_date_label} is used.</p>
+          <h2 className="text-base font-semibold">{mode === "then" ? `Where each option stood in ${r.evidence_date_label}` : `What is known about each option in ${r.today_label}`}</h2>
           <div className="mt-2">
+            <StandsOutList items={r.stands_out} onToday={showToday} />
+          </div>
+          <p className="mt-3 text-xs text-slate-500">Sorted by strength of evidence, not by which is best. Options are in two groups, drug treatments and care that isn't a drug treatment. Select a row to open its details.</p>
+          <div className="mt-1.5">
+            <GlanceGrid r={r} rec={rec} mode={mode} onPick={openCard} />
+          </div>
+          <div className="mt-3">
             <Notice tone="amber" title="Results come from different trials and are not directly comparable.">
               Each option's results come from its own studies, with different patients and methods. <Aid id="not-comparable" />
             </Notice>
           </div>
-          <ol className="mt-3 space-y-3">
-            {r.options.map((o) => (
-              <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} />
-            ))}
-          </ol>
+          <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">{r.groups_note}</p>
+          {r.groups.map((g) => (
+            <div key={g.id} id={`group-${g.id}`} className="mt-3 scroll-mt-20">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{g.label}</h3>
+              <p className="mt-0.5 text-xs text-slate-500">{g.sort}</p>
+              <ol className="mt-2 space-y-2">
+                {g.options.map((id) => {
+                  const o = r.options.find((x) => x.id === id)!;
+                  return <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} open={isOpen(o)} onToggle={() => toggle(o)} />;
+                })}
+              </ol>
+            </div>
+          ))}
           <p className="mt-3 flex items-start gap-2 rounded-lg bg-soft p-3 text-sm text-slate-700 dark:bg-slate-900 dark:text-slate-300">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
             {r.limitation}
@@ -408,14 +661,8 @@ export function ReviewPage() {
 
         {txIndex >= 0 && <FamilyNotes rec={rec} index={txIndex} />}
 
-        <h2 className="mt-6 text-base font-semibold">The evidence at the time</h2>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft p-2.5 dark:bg-slate-900">
-          <span className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-            <CalendarClock className="h-4 w-4 text-ai-600" />
-            {mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : "Later results are marked “later”."}
-          </span>
-          <Segmented value={mode} onChange={setMode} options={[{ id: "then", label: `As of ${r.evidence_date_label}` }, { id: "today", label: "Known today" }]} />
-        </div>
+        <h2 id="evidence-at-the-time" className="mt-6 scroll-mt-20 text-base font-semibold">{mode === "then" ? "The evidence at the time" : "The evidence, with what is known today"}</h2>
+        <p className="mt-0.5 text-xs text-slate-500">{mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : `Later results are marked “later”, and values that changed are marked “Changed since ${r.evidence_date_label}”.`}</p>
 
         <section className="mt-4">
           <p className="text-base font-semibold leading-snug text-slate-900 dark:text-white">{r.question}</p>
@@ -460,7 +707,7 @@ export function ReviewPage() {
                   <td className="py-2.5 pr-3 font-medium">{o.name}</td>
                   {r.metrics.map((m) => (
                     <td key={m.id} className="py-2.5 pr-3">
-                      <Cell c={o.cells[m.id]} mode={mode} />
+                      <Cell c={o.cells[m.id]} mode={mode} since={r.evidence_date_label} />
                     </td>
                   ))}
                 </tr>
@@ -473,15 +720,20 @@ export function ReviewPage() {
         </p>
 
         <h2 className="mt-6 mb-2 text-base font-semibold">Other options at the time</h2>
-        <div className="space-y-3">
-          {others.map((o) => (
-            <OptionCard key={o.id} o={o} mode={mode} rec={rec} dp={r.id} />
-          ))}
-        </div>
+        <button onClick={() => setShowOthers(!showOthers)} aria-expanded={showOthers} className="btn-outline !py-1 text-xs">
+          <ListChecks className="h-3.5 w-3.5" /> {showOthers ? "Hide" : "Show"} details for {others.length} other options
+        </button>
+        {showOthers && (
+          <div className="mt-3 space-y-3">
+            {others.map((o) => (
+              <OptionCard key={o.id} o={o} mode={mode} rec={rec} dp={r.id} />
+            ))}
+          </div>
+        )}
 
         {mode === "today" && (
           <>
-            <h2 className="mt-6 mb-2 text-base font-semibold">What is known today</h2>
+            <h2 id="known-today" className="mt-6 mb-2 scroll-mt-20 text-base font-semibold">What is known today</h2>
             <ul className="space-y-2 text-sm">
               {r.known_today.map((k) => (
                 <li key={k.claim} className="flex gap-2">

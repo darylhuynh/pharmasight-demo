@@ -38,6 +38,7 @@ export interface Prefs {
   consent: "opted_in" | "opted_out";
   sentRewards: Record<string, string[]>;
   tourDone: boolean;
+  welcomeDismissed: boolean;
   vaultReads: { at: string; what: string }[];
 }
 
@@ -56,6 +57,7 @@ const DEFAULTS: Prefs = {
   consent: "opted_in",
   sentRewards: {},
   tourDone: false,
+  welcomeDismissed: false,
   vaultReads: [],
 };
 

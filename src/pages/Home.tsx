@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, Share2, X } from "lucide-react";
+import { Bell, Bookmark, ClipboardList, Scale, Search, Share2, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { savedSearchHref, usePrefs } from "../lib/prefs";
 import { searchFacets, usePatients } from "../lib/patients";
@@ -26,6 +26,41 @@ const SORTS: { id: FeedSort; label: string }[] = [
   { id: "oldest", label: "Oldest" },
   { id: "source", label: "By source (FDA first)" },
 ];
+
+const FOLLOW_TOPIC = "ALK-positive lung cancer";
+
+function FirstVisitCard({ onDismiss }: { onDismiss: () => void }) {
+  const entries = [
+    { to: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, icon: Search, label: "Search the way you'd ask", sub: `“${TOUR_QUERY}”` },
+    { to: "/patients/mom", icon: ClipboardList, label: "Review Mom's treatment decisions", sub: "What the evidence said about every option at each decision" },
+    { to: "/compare/alk-inhibitors", icon: Scale, label: "Compare ALK inhibitors", sub: "Results from separate trials, side by side, with sources" },
+  ];
+  return (
+    <section aria-label="Welcome" className="card mx-1 mb-3 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-slate-500">Irene's question</div>
+          <h2 className="mt-0.5 text-base font-semibold text-slate-900 dark:text-white">What did the published evidence say about each of Mom's treatments, and the other options, at the time?</h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Pharmasight finds treatments, trials, and FDA updates for a diagnosis described in plain words, and links every number to its source. It shows the evidence; it doesn't say which choice was right.</p>
+        </div>
+        <button onClick={onDismiss} aria-label="Dismiss welcome" className="-m-1 shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        {entries.map((e) => (
+          <Link key={e.to} to={e.to} className="flex gap-2 rounded-xl border border-line p-3 hover:border-brand-400 hover:bg-soft dark:border-slate-800 dark:hover:bg-slate-900">
+            <e.icon className="mt-0.5 h-4 w-4 shrink-0 text-brand-700 dark:text-brand-300" />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white">{e.label}</span>
+              <span className="mt-0.5 block text-xs text-slate-500">{e.sub}</span>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function FeedPost({ row }: { row: Ranked }) {
   const toast = useToast();
@@ -143,6 +178,7 @@ export function HomePage() {
         </>
       }
     >
+      {!prefs.welcomeDismissed && <FirstVisitCard onDismiss={() => prefs.set("welcomeDismissed", true)} />}
       <div className="flex items-center justify-between px-3 pb-2">
         <div className="flex gap-1">
           {(["you", "everywhere"] as const).map((t) => (
@@ -174,6 +210,15 @@ export function HomePage() {
             <>
               <div className="font-semibold">Save a search to build your feed</div>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Run a search and click Save search. New trials, papers, and FDA updates that match it will appear here.</p>
+              <button
+                onClick={() => {
+                  prefs.toggleSavedSearch({ q: FOLLOW_TOPIC, label: FOLLOW_TOPIC });
+                  toast("Following ALK-positive lung cancer");
+                }}
+                className="btn-primary mt-3"
+              >
+                <Bell className="h-4 w-4" /> Follow ALK-positive lung cancer updates
+              </button>
             </>
           )}
           {recentToSave.length > 0 && (

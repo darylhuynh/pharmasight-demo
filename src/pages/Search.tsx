@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
+import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, SlidersHorizontal, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
@@ -13,7 +13,7 @@ import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, MatchReasons, References, TemplateText } from "../components/evidence";
-import { Badge, cx, Disclaimer, MatchPill, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
+import { Badge, cx, Disclaimer, MatchPill, RELEVANCE_HELP, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
 import { KeyFacts } from "../components/KeyFacts";
 import { SearchWithin } from "../components/SearchWithin";
 import { SideEffectsBadge } from "../components/SideEffects";
@@ -116,7 +116,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
         </>
       }
       aside={
-        <button onClick={() => setWhy(!why)} aria-expanded={why} title="Why this match" className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
+        <button onClick={() => setWhy(!why)} aria-expanded={why} aria-label={`Relevance ${r.m.pct}%: why this result is relevant`} className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
           <MatchPill pct={r.m.pct} capped={capped} />
           {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
@@ -157,7 +157,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
           </IconBtn>
           <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden />
           {(["up", "down"] as const).map((v) => (
-            <IconBtn key={v} label={v === "up" ? "Good match" : "Poor match"} onClick={() => { prefs.set("feedback", { ...prefs.feedback, [d.id]: v }); toast("Thanks for the feedback"); }} active={prefs.feedback[d.id] === v}>
+            <IconBtn key={v} label={v === "up" ? "Relevant" : "Not relevant"} onClick={() => { prefs.set("feedback", { ...prefs.feedback, [d.id]: v }); toast("Thanks for the feedback"); }} active={prefs.feedback[d.id] === v}>
               {v === "up" ? <ThumbsUp className="h-4 w-4" /> : <ThumbsDown className="h-4 w-4" />}
             </IconBtn>
           ))}
@@ -183,7 +183,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       {why && (
         <div className="mt-2 rounded-xl bg-white p-3 dark:bg-slate-800">
           <MatchReasons m={r.m} />
-          <p className="mt-2 text-[11px] text-slate-500">Match % shows how well the drug, cancer, and patient details in this result fit your search. It is not a rating of the treatment{safety ? ", and it doesn't measure side effects; your question sets the order and what each result shows" : ""}.</p>
+          <p className="mt-2 text-[11px] text-slate-500">Relevance shows how well the drug, cancer, and patient details in this result fit your search. It is not a rating of the treatment{safety ? ", and it doesn't measure side effects; your question sets the order and what each result shows" : ""}.</p>
         </div>
       )}
       {within && <SearchWithin doc={d} onClose={() => setWithin(false)} />}
@@ -199,7 +199,7 @@ interface Filters {
   recruiting?: boolean;
   us?: boolean;
 }
-const QUALITY_LABEL: Record<Quality, string> = { strong: "Strong matches (85%+)", good: "Good matches (60–84%)", weak: "Weak matches", none: "Not a match" };
+const QUALITY_LABEL: Record<Quality, string> = { strong: "Highly relevant (85%+)", good: "Relevant (60–84%)", weak: "Less relevant", none: "Not a match" };
 const TREAT_TYPES = ["treatment", "supportive-care", "local-treatment"];
 
 function qualityOf(r: Result): Quality {
@@ -252,11 +252,11 @@ function Findings({ results, tab, filters, setTab, setFilters }: { results: Resu
     <SideCard title="About these results">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
       <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter; each number shows what you'll get with your other filters applied.</div>
-      <div className="label mt-4 mb-1">How well they match</div>
+      <div className="label mt-4 mb-1">How relevant they are</div>
       <div className="space-y-0.5">
-        <Bar label="Strong (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
-        <Bar label="Good (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
-        <Bar label="Weak" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
+        <Bar label="Highly relevant (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
+        <Bar label="Relevant (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
+        <Bar label="Less relevant" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
         <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
       </div>
       <div className="label mt-4 mb-1">By type</div>
@@ -376,8 +376,8 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
           <SumBlock icon={Pill} title="Treatments" n={count(TREAT_TYPES)} onOpen={() => onTab("treatment")}>
             <div className="mt-1 flex flex-wrap gap-1.5">
               {treat.slice(0, 6).map((r) => (
-                <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
-                  {drugs[r.doc.drug!].name} <span className="font-normal opacity-70">{r.m.pct}%</span>
+                <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} title={`Relevance to your search: ${r.m.pct}%. ${RELEVANCE_HELP}`} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
+                  {drugs[r.doc.drug!].name}
                 </button>
               ))}
             </div>
@@ -426,11 +426,11 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
             {bestTrial && (
               <>
                 {" "}
-                Best match:{" "}
+                Most relevant:{" "}
                 <Link to={bestTrial.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
                   {bestTrial.doc.title}
                 </Link>{" "}
-                ({bestTrial.m.pct}%).
+                (relevance {bestTrial.m.pct}%).
               </>
             )}
             {facets.line === "after-lorlatinib" && <span className="block text-xs text-slate-500">No approved ALK pill has published results specifically after lorlatinib.</span>}
@@ -493,7 +493,7 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
 
 type SortKey = "best" | "newest" | "oldest";
 const SORTS: { id: SortKey; label: string; hint: string }[] = [
-  { id: "best", label: "Best match", hint: "Closest fit first; newer first when tied" },
+  { id: "best", label: "Most relevant", hint: "Closest fit first; newer first when tied" },
   { id: "newest", label: "Newest", hint: "Most recently published or updated first" },
   { id: "oldest", label: "Oldest", hint: "Earliest first" },
 ];
@@ -573,6 +573,7 @@ export function SearchPage() {
   const [showCapped, setShowCapped] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
   const [safetyOff, setSafetyOff] = useState(false);
+  const [chipsOpen, setChipsOpen] = useState(false);
 
   useEffect(() => {
     setFacets(initial);
@@ -727,7 +728,16 @@ export function SearchPage() {
             </div>
           </form>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
+        {(() => {
+          const n = chips.filter((c) => facets[c.facet] !== undefined).length + (safety ? 1 : 0);
+          return (
+            <button onClick={() => setChipsOpen(!chipsOpen)} aria-expanded={chipsOpen} className="mx-3 mt-3 flex items-center gap-1 rounded-full border border-line px-3 py-1 text-xs font-semibold text-slate-700 sm:hidden dark:border-slate-700 dark:text-slate-300">
+              <SlidersHorizontal className="h-3.5 w-3.5" /> {n} {n === 1 ? "filter" : "filters"}
+              {chipsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          );
+        })()}
+        <div className={cx("mt-3 flex-wrap items-center gap-1.5 px-3 sm:flex", chipsOpen ? "flex" : "hidden")}>
           <span className="text-xs text-slate-500">{rec ? "Searching with:" : "Filters:"}</span>
           {safety && (
             <span className="chip border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" title="Results are ordered and summarized for side effects">
@@ -748,7 +758,7 @@ export function SearchPage() {
           ))}
         </div>
         {prompts.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 px-3">
+          <div className={cx("mt-1.5 flex-wrap gap-x-4 gap-y-1 px-3 sm:flex", chipsOpen ? "flex" : "hidden")}>
             {prompts.slice(0, 2).map((p) => (
               <div key={p.facet + p.question} className="flex flex-wrap items-center gap-1 text-xs">
                 <span className="text-slate-500">{p.question}</span>

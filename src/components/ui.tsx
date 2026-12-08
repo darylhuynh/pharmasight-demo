@@ -37,9 +37,12 @@ export const TYPE_INFO: Record<string, { label: string; tone: Tone }> = {
   "local-treatment": { label: "Local treatment", tone: "brand" },
 };
 
+export const RELEVANCE_HELP = "How closely this result matches what you searched for. It does not tell you how well a treatment works.";
+
+// Shown to users as "Relevance to your search" (design GAP-51); never placed next to efficacy numbers.
 export function MatchPill({ pct, capped }: { pct: number; capped?: boolean }) {
   const tone = capped ? "bg-rose-50 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200" : pct >= 85 ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200" : pct >= 60 ? "bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-200" : "bg-slate-100 text-slate-600 dark:bg-slate-800";
-  return <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold tabular-nums", tone)}>{pct}% match</span>;
+  return <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold tabular-nums", tone)} title={RELEVANCE_HELP}>Relevance {pct}%</span>;
 }
 
 export function Segmented<T extends string>({ options, value, onChange, label }: { options: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label?: string }) {

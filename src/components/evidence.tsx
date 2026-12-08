@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { ExternalLink, Flag, Quote } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ExternalLink, Flag, Quote, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { ciText, CitationScope, dayLabel, displayValue, monthLabel, parseTemplate, sourceShort, useCite } from "../lib/claims";
 import type { Claim } from "../lib/types";
@@ -9,18 +10,40 @@ import { cx, Drawer, useToast } from "./ui";
 const DrawerCtx = createContext<(id: string) => void>(() => {});
 export const useEvidence = () => useContext(DrawerCtx);
 
+// ?cite=<claim id> opens that citation, so a link (or the guided demo) can show where a number comes from.
 export function EvidenceProvider({ children }: { children: ReactNode }) {
   const [id, setId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const fromUrl = useRef(false);
+  const cite = params.get("cite");
+  useEffect(() => {
+    if (cite) {
+      fromUrl.current = true;
+      setId(cite);
+    } else if (fromUrl.current) {
+      fromUrl.current = false;
+      setId(null);
+    }
+  }, [cite]);
+  const close = () => {
+    setId(null);
+    if (cite) {
+      setParams((p) => {
+        p.delete("cite");
+        return p;
+      }, { replace: true });
+    }
+  };
   return (
     <DrawerCtx.Provider value={setId}>
       {children}
-      <ClaimDrawer id={id} onClose={() => setId(null)} />
+      <ClaimDrawer id={id} onClose={close} />
     </DrawerCtx.Provider>
   );
 }
 
 function ClaimDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const { claims, conflicts } = useData();
+  const { claims, conflicts, quality } = useData();
   const toast = useToast();
   const c = id ? claims[id] : null;
   if (!c) return null;
@@ -69,7 +92,25 @@ function ClaimDrawer({ id, onClose }: { id: string | null; onClose: () => void }
           <dd>{dayLabel(c.source.retrieved_at.slice(0, 10))}</dd>
         </dl>
         {others.length > 0 && <p className="text-xs text-emerald-700 dark:text-emerald-300">Also reported by {others.join(" and ")}.</p>}
-        {conflict && <p className="text-xs text-amber-700 dark:text-amber-300">Sources report slightly different numbers for this result. We show the FDA label value while it is reviewed.</p>}
+        <p className="flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span>Checked: this number and quote are re-checked against Pharmasight's saved copy of the source on every build. Last checked {dayLabel(quality.generated_at.slice(0, 10))}.</span>
+        </p>
+        {conflict && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <TriangleAlert className="h-3.5 w-3.5" /> Sources disagree ({conflict.id}, {conflict.status})
+            </div>
+            <ul className="mt-1.5 space-y-1">
+              {conflict.claims.map((x) => (
+                <li key={x.id}>
+                  <span className="font-semibold">{x.source}:</span> “{x.quote}”
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5">We show the {claims[conflict.displayed_claim]?.source.source_name ?? "FDA label"} value while a reviewer checks which is right.</p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <a href={c.source.url} target="_blank" rel="noreferrer" className="btn-outline !py-1 text-xs">
             <ExternalLink className="h-3.5 w-3.5" /> View source

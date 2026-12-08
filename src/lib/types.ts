@@ -78,6 +78,13 @@ export interface Claim {
   time_frame?: string;
 }
 
+// From the claim's setting.line; key is the coarse group used to match a patient's line of treatment.
+export interface GlanceSetting {
+  line: string;
+  key: "first-line" | "later-line" | "adjuvant";
+  label: string;
+}
+
 export interface Facets {
   area?: string;
   disease?: string;
@@ -163,7 +170,7 @@ export interface Drug {
   other_options?: string[];
   label?: { version: string; effective_date: string; set_id: string; dailymed_url: string; manufacturer: string; pharm_class_epc: string[]; pharm_class_moa: string[]; route: string[] };
   approvals?: Approval[];
-  at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string }[];
+  at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string; setting: GlanceSetting }[];
   key_facts?: Partial<Record<KeyFact, string>> | null;
   side_effects_status?: { level: string; text: string } | null;
   trial_results?: {
@@ -395,6 +402,17 @@ export interface ReviewCell {
   available_from?: string | null;
   note?: string | null;
   missing?: string;
+  // The same analysis across data cut-offs, for the separate "What is known today" view.
+  today?: { claim: string; changed: boolean; history: { claim: string; cutoff: string | null; available_from: string; then: boolean }[] } | null;
+}
+
+export interface StandsOut {
+  rule: "chosen-eligibility" | "head-to-head" | "randomized-qol-survival" | "published-later";
+  text: string;
+  label?: string;
+  n?: number;
+  link?: "today";
+  entries?: { option: string; level: string; endpoints: string[]; cites: string }[];
 }
 
 export interface ReviewOption {
@@ -412,6 +430,15 @@ export interface ReviewOption {
   availability?: string;
   cells: Record<string, ReviewCell>;
   panel: EvidencePanel;
+  panel_today: EvidencePanel;
+  group: "drug" | "nondrug";
+}
+
+export interface ReviewGroup {
+  id: "drug" | "nondrug";
+  label: string;
+  sort: string;
+  options: string[];
 }
 
 export type PopulationMatch = "matches" | "outside" | "not-criterion" | "not-recorded";
@@ -440,6 +467,11 @@ export interface Review {
   story: { plan: string; happened: string; stopped: string; next: string };
   record_checks: RecordCheck[];
   limitation: string;
+  groups: ReviewGroup[];
+  groups_note: string;
+  stands_out: StandsOut[];
+  today: string;
+  today_label: string;
   id: string;
   title: string;
   summary: string;
@@ -503,7 +535,6 @@ export interface User {
   view: string;
   member_since: string;
   consent: { choice: string; recorded_at: string; policy_version: string };
-  credits: { promotional: { amount: number; status: string; reason: string; release_after: string; checks: string[][]; released_at: string }; purchased: { amount: number }; balance: number };
   history: { q: string; at: string; patient?: string }[];
   following: string[];
 }

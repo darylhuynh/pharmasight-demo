@@ -42,28 +42,48 @@ export function outcomeName(c: Claim, v: Vocabulary): string {
   return e.replace(/^ORR\b/, term(v, "response"));
 }
 
-function Glance({ drug }: { drug: Drug }) {
+function Glance({ drug, momLine }: { drug: Drug; momLine?: number }) {
   const { claims } = useData();
   const prefs = usePrefs();
+  const cards = drug.at_a_glance ?? [];
+  const groups: { label: string; key: string; cards: typeof cards }[] = [];
+  for (const g of cards) {
+    const group = groups.find((x) => x.label === g.setting.label);
+    if (group) group.cards.push(g);
+    else groups.push({ label: g.setting.label, key: g.setting.key, cards: [g] });
+  }
+  // The group for the reference patient's line of treatment comes first.
+  const momKey = momLine === undefined ? null : momLine === 1 ? "first-line" : "later-line";
+  if (momKey) groups.sort((a, b) => Number(b.key === momKey) - Number(a.key === momKey));
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {drug.at_a_glance!.map((g) => {
-        const c = claims[g.claim];
-        const a = pick(c, g.arm);
-        const b = g.vs ? pick(c, g.vs) : null;
-        const m = METRIC[g.metric];
-        return (
-          <div key={g.claim + g.metric} className="rounded-xl border border-line p-3 dark:border-slate-800">
-            <div className="text-xs text-slate-500">{m.aid ? <Aid id={m.aid}>{term(prefs.vocabulary, m.key)}</Aid> : m.key}</div>
-            <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-              {fmtValue(a.value, a.ci, g.fmt)}
-              <Cite id={g.claim} />
-            </div>
-            {b && <div className="text-xs text-slate-500">vs {fmtValue(b.value, b.ci, g.fmt)} with {g.vs!.toLowerCase()}</div>}
-            <div className="mt-1 text-[11px] leading-snug text-slate-500">{g.note}</div>
+    <div className="space-y-4">
+      {groups.map((grp) => (
+        <section key={grp.label}>
+          <h3 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-slate-900 dark:text-white">
+            {grp.label}
+            {momKey === grp.key && <span className="text-xs font-normal text-slate-500">Matches Mom's line of treatment</span>}
+          </h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {grp.cards.map((g) => {
+              const c = claims[g.claim];
+              const a = pick(c, g.arm);
+              const b = g.vs ? pick(c, g.vs) : null;
+              const m = METRIC[g.metric];
+              return (
+                <div key={g.claim + g.metric} className="rounded-xl border border-line p-3 dark:border-slate-800">
+                  <div className="text-xs text-slate-500">{m.aid ? <Aid id={m.aid}>{term(prefs.vocabulary, m.key)}</Aid> : m.key}</div>
+                  <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                    {fmtValue(a.value, a.ci, g.fmt)}
+                    <Cite id={g.claim} />
+                  </div>
+                  {b && <div className="text-xs text-slate-500">vs {fmtValue(b.value, b.ci, g.fmt)} with {g.vs!.toLowerCase()}</div>}
+                  <div className="mt-1 text-[11px] leading-snug text-slate-500">{g.note}</div>
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
+        </section>
+      ))}
     </div>
   );
 }
@@ -607,7 +627,7 @@ export function DrugPage() {
       >
         {tab === "overview" && (
           <div className="space-y-5">
-            <Glance drug={drug} />
+            <Glance drug={drug} momLine={inMom?.line} />
             {drug.key_facts && (
               <div>
                 <h2 className="mb-1 text-base font-semibold">Key facts</h2>
