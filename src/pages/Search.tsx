@@ -12,7 +12,7 @@ import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, MatchReasons, References, TemplateText } from "../components/evidence";
-import { Badge, cx, Disclaimer, MatchPill, TYPE_INFO, useToast } from "../components/ui";
+import { Badge, cx, Disclaimer, MatchPill, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
 import { KeyFacts } from "../components/KeyFacts";
 import { SearchWithin } from "../components/SearchWithin";
 
@@ -462,6 +462,45 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
   );
 }
 
+type SortKey = "best" | "newest" | "oldest";
+const SORTS: { id: SortKey; label: string; hint: string }[] = [
+  { id: "best", label: "Best match", hint: "Closest fit first; newer first when tied" },
+  { id: "newest", label: "Newest", hint: "Most recently published or updated first" },
+  { id: "oldest", label: "Oldest", hint: "Earliest first" },
+];
+
+function SortMenu({ value, onChange }: { value: SortKey; onChange: (v: SortKey) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
+  return (
+    <div ref={ref} className="relative ml-auto">
+      <button onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} aria-label="Sort results" className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+        Sort: {SORTS.find((x) => x.id === value)!.label} <ChevronDown className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <ul role="listbox" className="absolute right-0 z-30 mt-1 w-64 rounded-xl border border-line bg-white py-1 shadow-pop dark:border-slate-700 dark:bg-slate-900">
+          {SORTS.map((o) => (
+            <li key={o.id}>
+              <button
+                role="option"
+                aria-selected={value === o.id}
+                onClick={() => {
+                  onChange(o.id);
+                  setOpen(false);
+                }}
+                className={cx("block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800", value === o.id && "bg-slate-100 dark:bg-slate-800")}
+              >
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">{o.label}</span>
+                <span className="block text-xs text-slate-500">{o.hint}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function SearchPage() {
   const [params] = useSearchParams();
   const nav = useNavigate();
@@ -501,7 +540,7 @@ export function SearchPage() {
   const [facets, setFacets] = useState<QueryFacets>(initial);
   const [edited, setEdited] = useState(false);
   const [tab, setTab] = useState("all");
-  const [sort, setSort] = useState<"best" | "newest" | "oldest">("best");
+  const [sort, setSort] = useState<SortKey>("best");
   const [showCapped, setShowCapped] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
   const [safetyOff, setSafetyOff] = useState(false);
@@ -637,14 +676,6 @@ export function SearchPage() {
                 ))}
               </select>
             )}
-            <label className="flex items-center gap-1 text-xs text-slate-500">
-              Sort by
-              <select value={sort} onChange={(e) => setSort(e.target.value as "best" | "newest" | "oldest")} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" aria-label="Sort">
-                <option value="best">Best match, then newest</option>
-                <option value="newest">Newest first</option>
-                <option value="oldest">Oldest first</option>
-              </select>
-            </label>
           </div>
         </div>
         <div className="mt-2 flex gap-1 overflow-x-auto px-2 scrollbar-thin">
@@ -713,24 +744,26 @@ export function SearchPage() {
             Compare ALK inhibitors side by side →
           </Link>
         )}
-        {activeFilters.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
-            <span className="flex items-center gap-1 text-xs text-slate-500">
-              <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length}:
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line px-3 pt-2.5 dark:border-slate-800">
+          <span className="flex items-center gap-1 text-xs text-slate-500">
+            <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length}
+            {activeFilters.length > 0 ? ":" : ""}
+          </span>
+          {activeFilters.map(([k, label]) => (
+            <span key={k} className="chip border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+              {label}
+              <button onClick={() => setFilters({ ...filters, [k]: undefined })} aria-label={`Remove filter ${label}`} className="rounded-full hover:bg-slate-200">
+                <X className="h-3 w-3" />
+              </button>
             </span>
-            {activeFilters.map(([k, label]) => (
-              <span key={k} className="chip border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
-                {label}
-                <button onClick={() => setFilters({ ...filters, [k]: undefined })} aria-label={`Remove filter ${label}`} className="rounded-full hover:bg-slate-200">
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
+          ))}
+          {activeFilters.length > 0 && (
             <button onClick={() => setFilters({})} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
               Clear
             </button>
-          </div>
-        )}
+          )}
+          <SortMenu value={sort} onChange={setSort} />
+        </div>
         <div className="mt-3">
           {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} safety={safety} />}
           {list.ok.map((r) => (
