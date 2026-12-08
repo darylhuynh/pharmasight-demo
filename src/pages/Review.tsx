@@ -3,7 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, ListChecks, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { useData, useLoaded } from "../lib/data";
 import { usePrefs, type ViewMode } from "../lib/prefs";
-import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick } from "../lib/claims";
+import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick, trimZeros } from "../lib/claims";
 import { evaluate } from "../lib/eligibility";
 import { allFields, field, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
 import { MATCH_LABEL, recordChecks, type RecordCheckRow } from "../lib/recordChecks";
@@ -95,7 +95,7 @@ function clinicalValue(claim: Claim, x: ReviewResult): string {
   const { value, ci } = pick(claim, x.selector ?? "");
   if (x.kind === "hr") return fmtValue(value, ci, "hr");
   const v = fmtValue(value, null, x.kind === "rate" ? "pct" : x.kind === "median" ? "months" : x.fmt ?? "raw");
-  return ci && ci[0] != null ? `${v} (95% CI ${ci[0]} to ${ci[1]})` : v;
+  return ci && ci[0] != null ? `${v} (95% CI ${trimZeros(ci[0])} to ${trimZeros(ci[1] ?? "")})` : v;
 }
 
 function ResultValue({ x, view }: { x: ReviewResult; view: ViewMode }) {
@@ -136,6 +136,7 @@ function ResultMeta({ x, view }: { x: ReviewResult; view: ViewMode }) {
       {x.flags?.different && (
         <span className="mt-0.5 block font-medium text-amber-800 dark:text-amber-200">{x.flags.different}</span>
       )}
+      {x.dose_note && <span className="block font-medium text-amber-800 dark:text-amber-200">Dose: {x.dose_note}</span>}
       {x.flags?.small != null && <span className="block font-medium text-amber-800 dark:text-amber-200">Small group: results are uncertain.</span>}
       {x.earlier_analyses?.map((e) => (
         <span key={e.claim} className="block">
@@ -187,6 +188,16 @@ function ResultView({ e, mode, view, since }: { e: ReviewResult; mode: Mode; vie
       <span className="block">
         {label}
         <span className="text-slate-500">{e.missing?.text}</span>
+        {!!e.other_lines?.length && (
+          <details className="mt-0.5 text-[12px]">
+            <summary className="cursor-pointer text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300">Results from other lines</summary>
+            <span className="mt-1 block border-l-2 border-amber-200 pl-2 dark:border-amber-800">
+              {e.other_lines.map((x, i) => (
+                <ResultView key={i} e={x} mode={mode} view={view} since={since} />
+              ))}
+            </span>
+          </details>
+        )}
       </span>
     );
   }
@@ -220,7 +231,9 @@ function TrialLine({ t }: { t: TrialSummary }) {
 }
 
 function ResultsNote({ o }: { o: ReviewOption }) {
-  if (!o.results_note) return null;
+  if (!o.results_note && !o.data_gap) return null;
+  if (!o.results_note)
+    return <span className="mb-1 block rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/20 dark:text-amber-100">{o.data_gap}</span>;
   return (
     <span className="mb-1 block text-xs text-slate-600 dark:text-slate-400">
       <TemplateText t={o.results_note} />
@@ -270,10 +283,10 @@ function ResultsBlock({ o, r, mode, view }: { o: ReviewOption; r: Review; mode: 
 }
 
 function OptionCard({ o, mode, rec, dp }: { o: ReviewOption; mode: "then" | "today"; rec: PatientRecord; dp: string }) {
-  const { claims } = useData();
+  const { claims, app } = useData();
   const prefs = usePrefs();
   const ev = mode === "then" ? o.evidence_then : [...o.evidence_then, ...o.evidence_later];
-  const elig = (o.eligibility ?? []).map((e) => ({ ...e, ...evaluate(e.claim, rec, dp, e) }));
+  const elig = (o.eligibility ?? []).map((e) => ({ ...e, ...evaluate(e.claim, rec, dp, e, { claims, classes: app.drug_classes }) }));
   return (
     <div className={cx("rounded-xl border p-4", o.chosen ? "border-ai-200 bg-ai-50/30 dark:border-ai-700/50 dark:bg-ai-700/10" : "border-line dark:border-slate-800")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -375,7 +388,8 @@ function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: Revie
   const changed = mode === "today" ? panelChanges(then, o.panel_today) : null;
   const { fda, strength, head_to_head, guideline, latest, fit } = panel;
   const since = r.evidence_date_label;
-  const elig = fit.eligibility.map((e) => ({ ...e, ...evaluate(e.claim, rec, r.id, e) }));
+  const { claims, app } = useData();
+  const elig = fit.eligibility.map((e) => ({ ...e, ...evaluate(e.claim, rec, r.id, e, { claims, classes: app.drug_classes }) }));
   const anyChange = changed && Object.values(changed).some(Boolean);
   return (
     <li id={`card-${o.id}`} className={cx("scroll-mt-20 rounded-xl border px-4 py-2", o.chosen ? "border-ai-200 dark:border-ai-700/50" : "border-line dark:border-slate-800")}>
@@ -524,7 +538,7 @@ const shortLevel = (level: string) => level.replace(/ trial$| study$/, "").repla
 
 // One row per option with the panel fields in short form; full wording on hover. Information only: no ranking.
 function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void }) {
-  const { claims } = useData();
+  const { claims, app } = useData();
   if (goal !== "panel") return <GoalGrid r={r} mode={mode} view={view} goal={goal} onPick={onPick} />;
   return (
     <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
@@ -548,7 +562,7 @@ function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: Pati
               {g.options.map((oid) => r.options.find((x) => x.id === oid)!).map((o) => {
             const p = mode === "today" ? o.panel_today : o.panel;
             const ch = mode === "today" ? panelChanges(o.panel, o.panel_today) : null;
-            const fit = p.fit.eligibility.map((e) => evaluate(e.claim, rec, r.id, e).result);
+            const fit = p.fit.eligibility.map((e) => evaluate(e.claim, rec, r.id, e, { claims, classes: app.drug_classes }).result);
             const label = labelResults(rec, p);
             const mark = (on?: boolean) => on && <span title={`Changed since ${r.evidence_date_label}`} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />;
             const strengthFull = p.strength.level ? `${p.strength.level}${p.strength.patients ? `, ${p.strength.patients} patients` : ""}` : p.strength.text ?? "";
@@ -782,7 +796,7 @@ export function ReviewPage() {
     return !f || isMissing(f) || JSON.stringify(f) === JSON.stringify(seed);
   });
   const added = r.missing_data.length - missing.length;
-  const checks = recordChecks(rec, r);
+  const checks = recordChecks(rec, r, { claims, classes: app.drug_classes });
   const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
   const draft = txIndex >= 0 ? draftFor(rec, txIndex, seed.oncology.treatments, r.story_source === "record" ? r.story : undefined) : { story: r.story, cited: true };
   const name = rec.patient.nickname;

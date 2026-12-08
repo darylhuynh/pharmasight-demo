@@ -40,6 +40,12 @@ export interface Source {
   field?: string | null;
 }
 
+export interface EligibilityTest {
+  attribute: string;
+  op: "equals" | "includes" | "excludes" | "at most" | "at least" | "present" | "absent";
+  value?: string | number;
+}
+
 export interface Claim {
   id: string;
   kind: string;
@@ -66,6 +72,8 @@ export interface Claim {
   effect_on_match?: string;
   value?: string;
   list?: string;
+  // Structured test of an eligibility criterion (design 12.8).
+  test?: EligibilityTest | null;
   source: Source;
   available_from?: string | null;
   available_from_basis?: string;
@@ -408,7 +416,7 @@ export interface ResultHistory {
   history: { claim: string; cutoff: string | null; available_from: string; then: boolean }[];
 }
 
-export type MissingReason = "not-applicable" | "not-yet-published" | "not-mature" | "not-reported" | "not-collected";
+export type MissingReason = "not-applicable" | "not-yet-published" | "not-mature" | "not-reported" | "not-reported-line" | "not-collected";
 
 // One option's result for one goal (design 6.2, "What it showed"). Every number comes from the claim; `template` is the
 // plain-language sentence, `selector`/`fmt` give the clinical value.
@@ -437,7 +445,12 @@ export interface ReviewResult {
   // The most recent data cut-off public at the decision date, and older analyses that were public then.
   cutoff_label?: string | null;
   earlier_analyses?: { claim: string; cutoff: string | null; cutoff_label: string; available_from: string | null }[];
-  flags?: { different: string | null; small: number | null };
+  flags?: { different: string | null; reasons?: string[]; small: number | null };
+  // "at 6.4 mg/kg, higher than the approved 5.4 mg/kg" when the result's dose differs from the approved dose.
+  dose_note?: string | null;
+  group?: string | null;
+  // Shown collapsed under "Not reported for this line": the best result from another line, with its flag.
+  other_lines?: ReviewResult[];
   // Quotes both arms of a trial (care added to treatment, radiosurgery); the template is shown in both views.
   both_arms?: boolean;
   then_note?: { reason: MissingReason; text: string };
@@ -481,6 +494,8 @@ export interface ReviewOption {
   // Which result applies depends on a test result; the note says so and the missing items are linked.
   results_note?: string | null;
   results_missing?: string[];
+  // Approved for this use, but no results for this line were collected.
+  data_gap?: string | null;
   panel: EvidencePanel;
   panel_today: EvidencePanel;
   group: "drug" | "nondrug";
@@ -549,7 +564,7 @@ export interface Review {
   line_facet: string;
   chosen_drug: string;
   goals: { id: string; label: string; measure: string | null }[];
-  excluded: { drug: string; name: string; reason: string; approvals: string[] }[];
+  excluded: { drug: string; name: string; reason: string; basis: string; approvals: string[]; approved_for_this_use: string[] }[];
   line_key: string;
   story_source: string;
   options: ReviewOption[];
@@ -582,6 +597,8 @@ export interface AppData {
     fit_scenario: { title: string; overall: string; subgroup: string; fit: string; sex: string };
   };
   app: {
+    // Class and generation of each drug in scope, for checking trial entry rules against the record.
+    drug_classes: Record<string, string>;
     user: User;
     community: Post[];
     communities: Community[];

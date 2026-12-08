@@ -29,7 +29,16 @@ export function pick(claim: Claim, selector: string): { value: string; ci: (stri
   return { value: "?", ci: null };
 }
 
-export function fmtValue(value: string, ci: (string | null)[] | null, fmt: string): string {
+// Display only: drop trailing zeros after the first decimal ("21.290" -> "21.29"); the stored value stays verbatim.
+export function trimZeros(v: string): string {
+  if (!/^-?\d+\.\d*0$/.test(v)) return v;
+  const t = v.replace(/0+$/, "");
+  return t.endsWith(".") ? `${t}0` : t;
+}
+
+export function fmtValue(raw: string, rawCi: (string | null)[] | null, fmt: string): string {
+  const value = trimZeros(raw);
+  const ci = rawCi ? rawCi.map((x) => (x == null ? x : trimZeros(x))) : rawCi;
   const up = value.toUpperCase();
   switch (fmt) {
     case "pct":

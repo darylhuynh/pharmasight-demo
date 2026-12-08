@@ -482,7 +482,7 @@ export function PatientPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { get } = usePatients();
-  const { app } = useData();
+  const { app, claims } = useData();
   const allReviews = useLoaded("reviews");
   const seeds = useLoaded("vault");
   const prefs = usePrefs();
@@ -606,7 +606,7 @@ export function PatientPage() {
                     flairs={
                       review ? (
                         (() => {
-                          const n = notRecordedCount(recordChecks(rec, review));
+                          const n = notRecordedCount(recordChecks(rec, review, { claims, classes: app.drug_classes }));
                           return <Badge>Review ready{n ? ` · ${n} detail${n > 1 ? "s" : ""} not recorded` : ""}</Badge>;
                         })()
                       ) : t && !t.stop ? (

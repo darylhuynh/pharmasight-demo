@@ -1,4 +1,4 @@
-import { evaluate } from "./eligibility";
+import { evaluate, type EligContext } from "./eligibility";
 import { field, fieldName, type PatientRecord } from "./patients";
 import type { PopulationMatch, RecordCheck, Review } from "./types";
 
@@ -16,9 +16,9 @@ export const MATCH_LABEL: Record<PopulationMatch, string> = {
   "not-recorded": "Not recorded",
 };
 
-function runCheck(c: RecordCheck, rec: PatientRecord, dp: string): RecordCheckRow {
+function runCheck(c: RecordCheck, rec: PatientRecord, dp: string, ctx: EligContext): RecordCheckRow {
   if (c.kind === "eligibility") {
-    const r = evaluate(c.claim!, rec, dp, { result: "unknown", why: "" });
+    const r = evaluate(c.claim!, rec, dp, { result: "unknown", why: "" }, ctx);
     return { label: c.label, match: c.results![r.result] ?? c.results!.unknown, evidence: c.evidence, input: { kind: "trial", claim: c.claim! } };
   }
   const key = c.keys!.find((k) => field(rec, k)) ?? c.keys![0];
@@ -31,8 +31,8 @@ function runCheck(c: RecordCheck, rec: PatientRecord, dp: string): RecordCheckRo
 }
 
 // The record compared with the trial populations, row by row. No points and no overall label (VP-06).
-export function recordChecks(rec: PatientRecord, review: Review): RecordCheckRow[] {
-  return review.record_checks.map((c) => runCheck(c, rec, review.id));
+export function recordChecks(rec: PatientRecord, review: Review, ctx: EligContext): RecordCheckRow[] {
+  return review.record_checks.map((c) => runCheck(c, rec, review.id, ctx));
 }
 
 export function notRecordedCount(rows: RecordCheckRow[]): number {
