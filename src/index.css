@@ -32,6 +32,8 @@
   --color-ai-500: #2563c9;
   --color-ai-600: #0a449b;
   --color-ai-700: #0a3a85;
+  /* One line height for body copy everywhere: 14px text on 20px lines, as Reddit uses. */
+  --leading-relaxed: 1.43;
   --color-line: #e5ebee;
   --color-soft: #f6f8f9;
   --shadow-pop: 0 8px 30px -8px rgb(15 23 42 / 0.25);

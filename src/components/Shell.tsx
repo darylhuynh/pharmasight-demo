@@ -77,7 +77,7 @@ function UserMenu() {
 
 function NavItem({ to, icon: Icon, children, end }: { to: string; icon: typeof Home; children: ReactNode; end?: boolean }) {
   return (
-    <NavLink to={to} end={end} className={({ isActive }) => cx("flex items-center gap-3 rounded-lg px-4 py-2 text-sm transition", isActive ? "bg-[#eaedef] font-medium text-slate-900 dark:bg-slate-800 dark:text-white" : "text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900")}>
+    <NavLink to={to} end={end} className={({ isActive }) => cx("flex items-center gap-3 rounded-lg px-4 py-2 text-sm transition", isActive ? "bg-[#eaedef] font-medium text-slate-900 dark:bg-slate-800 dark:text-white" : "text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900")}>
       <Icon className="h-5 w-5 shrink-0 stroke-[1.6]" />
       <span className="truncate">{children}</span>
     </NavLink>
@@ -88,7 +88,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(true);
   return (
     <div className="border-t border-line py-2 dark:border-slate-800">
-      <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
         {title}
         <ChevronDown className={cx("h-4 w-4 transition", !open && "-rotate-90")} />
       </button>
@@ -135,20 +135,20 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <Section title="Saved">
         {prefs.savedSearches.map((s) => (
-          <Link key={s.id} to={savedSearchHref(s)} title="Saved search" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+          <Link key={s.id} to={savedSearchHref(s)} title="Saved search" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
             <Bookmark className="h-5 w-5 shrink-0 stroke-[1.6]" />
             <span className="truncate">{s.label}</span>
           </Link>
         ))}
-        {!prefs.savedSearches.length && !saved.length && <p className="px-4 py-1 text-xs leading-relaxed text-slate-500">Nothing saved yet. Use Save on a search or a page to keep it here.</p>}
+        {!prefs.savedSearches.length && !saved.length && <p className="px-4 py-1 text-xs text-slate-500">Nothing saved yet. Use Save on a search or a page to keep it here.</p>}
         {saved.map((s) =>
           s.to ? (
-            <Link key={s.id} to={s.to} title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+            <Link key={s.id} to={s.to} title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
               <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
               <span className="truncate">{s.label}</span>
             </Link>
           ) : (
-            <a key={s.id} href={s.href} target="_blank" rel="noreferrer" title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+            <a key={s.id} href={s.href} target="_blank" rel="noreferrer" title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
               <BookmarkCheck className="h-5 w-5 shrink-0 stroke-[1.6]" />
               <span className="truncate">{s.label}</span>
             </a>
@@ -158,7 +158,7 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
       {prefs.history.length > 0 && (
         <Section title="Recent">
           {prefs.history.slice(0, 5).map((h) => (
-            <Link key={h.at} to={`/search?q=${encodeURIComponent(h.q)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+            <Link key={h.at} to={`/search?q=${encodeURIComponent(h.q)}`} className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-900 hover:bg-soft dark:text-slate-200 dark:hover:bg-slate-900">
               <Search className="h-5 w-5 shrink-0 stroke-[1.6]" />
               <span className="truncate">{h.q}</span>
             </Link>
@@ -172,7 +172,7 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
           </NavItem>
         </Section>
       )}
-      <div className="mt-auto border-t border-line px-4 pt-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800">
+      <div className="mt-auto border-t border-line px-4 pt-3 text-xs text-slate-500 dark:border-slate-800">
         For information only. Not a medical recommendation. In an emergency, call 911.
       </div>
     </nav>
