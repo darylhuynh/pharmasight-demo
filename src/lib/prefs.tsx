@@ -66,7 +66,6 @@ interface PrefsApi extends Prefs {
   addHistory: (q: string, patient?: string) => void;
   removeHistory: (at: string) => void;
   clearHistory: () => void;
-  toggleSaved: (id: string) => void;
   toggleSavedSearch: (s: Omit<SavedSearch, "id" | "at">) => void;
   removeSavedSearch: (id: string) => void;
   toggleCommunity: (id: string) => void;
@@ -113,8 +112,6 @@ export function PrefsProvider({ children, seedHistory }: { children: ReactNode; 
         }),
       removeHistory: (at) => setPrefs((p) => ({ ...p, history: p.history.filter((h) => h.at !== at) })),
       clearHistory: () => setPrefs((p) => ({ ...p, history: [] })),
-      toggleSaved: (id) =>
-        setPrefs((p) => ({ ...p, saved: p.saved.includes(id) ? p.saved.filter((s) => s !== id) : [...p.saved, id] })),
       toggleSavedSearch: (s) =>
         setPrefs((p) => {
           const same = (x: SavedSearch) => x.q === s.q && x.patient === s.patient && x.dp === s.dp;

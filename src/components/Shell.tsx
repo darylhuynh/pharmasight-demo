@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { savedSearchHref, usePrefs } from "../lib/prefs";
+import { useSaved } from "../lib/saved";
 import { cx, Popover } from "./ui";
 import { DemoTour } from "./DemoTour";
 
@@ -101,8 +102,8 @@ export const COMPARE_ALK_ID = "compare-alk-inhibitors";
 // Things the user saved with a Save button, resolved to a label and a link.
 function useSavedItems(): { id: string; label: string; to?: string; href?: string }[] {
   const { drugs, trials, index, feed } = useData();
-  const prefs = usePrefs();
-  return prefs.saved.flatMap((id) => {
+  const { ids } = useSaved();
+  return ids.flatMap((id) => {
     if (id === COMPARE_ALK_ID) return [{ id, label: "Compare ALK inhibitors", to: "/compare/alk-inhibitors" }];
     const d = drugs[id];
     if (d) return [{ id, label: d.brand ? `${d.name} (${d.brand})` : d.name, to: d.option ? `/option/${id}` : `/drug/${id}` }];

@@ -7,6 +7,7 @@ import { searchFacets, usePatients } from "../lib/patients";
 import { chipsFromFacets } from "../lib/interpret";
 import { dayLabel } from "../lib/claims";
 import { rankFeed, sortFeed, type FeedSort, type Ranked } from "../lib/feed";
+import { useSaved } from "../lib/saved";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Badge, Popover, useToast } from "../components/ui";
@@ -28,11 +29,11 @@ const SORTS: { id: FeedSort; label: string }[] = [
 
 function FeedPost({ row }: { row: Ranked }) {
   const toast = useToast();
-  const prefs = usePrefs();
   const item = row.item;
   const k = KIND[item.kind];
   const internal = item.kind === "trial_update" && item.internal ? `/trial/${item.id}` : item.drug && item.kind !== "approval" ? `/drug/${item.drug}` : null;
-  const saved = prefs.saved.includes(item.id);
+  const savedItems = useSaved();
+  const saved = savedItems.isSaved(item.id);
   const parts = item.meta.split(" · ");
   return (
     <PostCard
@@ -59,7 +60,7 @@ function FeedPost({ row }: { row: Ranked }) {
             <span className="block">{row.reason ?? "New from the sources Pharmasight checks"}.</span>
             <span className="mt-1 block text-xs text-slate-500">Your patients' private details are never used for your feed.</span>
           </Popover>
-          <button onClick={() => { prefs.toggleSaved(item.id); toast(saved ? "Removed" : "Saved"); }} className="action">
+          <button onClick={() => { savedItems.toggle(item.id); toast(saved ? "Removed" : "Saved"); }} className="action">
             <Bookmark className="h-3.5 w-3.5" /> {saved ? "Saved" : "Save"}
           </button>
           <button onClick={() => toast("Link copied")} className="action">

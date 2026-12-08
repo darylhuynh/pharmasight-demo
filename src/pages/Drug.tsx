@@ -6,6 +6,7 @@ import { usePrefs, type Vocabulary } from "../lib/prefs";
 import { CitationScope, ciText, dayLabel, fmtValue, monthLabel, pick } from "../lib/claims";
 import { term } from "../lib/vocab";
 import { searchFacets, usePatients } from "../lib/patients";
+import { useSaved } from "../lib/saved";
 import type { Claim, Drug, Trial } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Cite, IconArray, References, TemplateText } from "../components/evidence";
@@ -494,10 +495,11 @@ export function DrugPage() {
   const prefs = usePrefs();
   const toast = useToast();
   const mom = usePatients().get("mom");
+  const savedItems = useSaved();
   const drug = id ? drugs[id] : undefined;
   if (!drug || drug.option) return <NotFound />;
   const tab = (params.get("tab") as TabId) || "overview";
-  const saved = prefs.saved.includes(drug.id);
+  const saved = savedItems.isSaved(drug.id);
   const results = drug.trial_results ?? [];
   const trialId = params.get("trial") ?? results[0]?.trial;
   const tr = results.find((t) => t.trial === trialId) ?? results[0];
@@ -532,7 +534,7 @@ export function DrugPage() {
                 <GitCompare className="h-4 w-4" /> Compare
               </Link>
             )}
-            <button onClick={() => { prefs.toggleSaved(drug.id); toast(saved ? "Removed from Saved" : "Saved. Find it under Saved in the menu."); }} className={saved ? "btn-outline" : "btn-primary"}>
+            <button onClick={() => { savedItems.toggle(drug.id); toast(saved ? "Removed from Saved" : "Saved. Find it under Saved in the menu."); }} className={saved ? "btn-outline" : "btn-primary"}>
               {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />} {saved ? "Saved" : "Save"}
             </button>
           </>

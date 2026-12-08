@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Bookmark, BookmarkCheck, GitCompare, TriangleAlert, Users } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
+import { useSaved } from "../lib/saved";
 import { CitationScope, fmtValue, pick } from "../lib/claims";
 import { Banner, COMPARE_ALK_ID, Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
@@ -17,7 +18,8 @@ export function ComparePage() {
   const prefs = usePrefs();
   const toast = useToast();
   const clinical = prefs.view === "clinical";
-  const saved = prefs.saved.includes(COMPARE_ALK_ID);
+  const savedItems = useSaved();
+  const saved = savedItems.isSaved(COMPARE_ALK_ID);
   const [note, setNote] = useState(() => localStorage.getItem(NOTE_KEY) ?? "");
   useEffect(() => {
     localStorage.setItem(NOTE_KEY, note);
@@ -73,7 +75,7 @@ export function ComparePage() {
         actions={
           <button
             onClick={() => {
-              prefs.toggleSaved(COMPARE_ALK_ID);
+              savedItems.toggle(COMPARE_ALK_ID);
               toast(saved ? "Removed from Saved" : "Saved. Find it under Saved in the menu.");
             }}
             className={saved ? "btn-outline" : "btn-primary"}

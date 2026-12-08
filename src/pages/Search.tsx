@@ -7,6 +7,7 @@ import { decisionPoints, profileSearch, usePatients, type FacetSource } from "..
 import { chipsFromFacets, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, type Result } from "../lib/search";
+import { useSaved } from "../lib/saved";
 import type { Trial } from "../lib/types";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
@@ -88,7 +89,8 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
   const [within, setWithin] = useState(false);
   const d = r.doc;
   const capped = r.m.excludedReasons.length > 0;
-  const saved = prefs.saved.includes(d.id);
+  const savedItems = useSaved();
+  const saved = savedItems.isSaved(d.id);
   const [av, tone] = AVATAR[d.type] ?? ["?", "brand"];
   const drug = d.drug ? drugs[d.drug] : undefined;
   const sideEffects = safety && TREAT_TYPES.includes(d.type) ? drug?.key_facts?.side_effects : undefined;
@@ -146,7 +148,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       tools={
         <>
           {!d.external && d.type !== "community" && (
-            <IconBtn label={saved ? "Saved" : "Save"} onClick={() => { prefs.toggleSaved(d.id); toast(saved ? "Removed" : "Saved"); }} active={saved}>
+            <IconBtn label={saved ? "Saved" : "Save"} onClick={() => { savedItems.toggle(d.id); toast(saved ? "Removed" : "Saved"); }} active={saved}>
               {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
             </IconBtn>
           )}
