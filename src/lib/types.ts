@@ -564,6 +564,8 @@ export interface Review {
   line_facet: string;
   chosen_drug: string;
   goals: { id: string; label: string; measure: string | null }[];
+  // Approved options with no results for this line, listed together behind one collapsed line.
+  also_approved?: { text: string; options: string[] } | null;
   excluded: { drug: string; name: string; reason: string; basis: string; approvals: string[]; approved_for_this_use: string[] }[];
   line_key: string;
   story_source: string;

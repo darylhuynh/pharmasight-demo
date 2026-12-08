@@ -536,10 +536,32 @@ const FDA_SHORT: Record<string, string> = {
 };
 const shortLevel = (level: string) => level.replace(/ trial$| study$/, "").replace("(dose-comparison) ", "");
 
+// Approved options with no results for this line sit together after the others, behind one collapsed line.
+const ALSO = "__also__";
+function groupRows(r: Review, ids: string[], open: boolean): (ReviewOption | typeof ALSO)[] {
+  const also = new Set(r.also_approved?.options ?? []);
+  const find = (id: string) => r.options.find((x) => x.id === id)!;
+  const hidden = ids.filter((id) => also.has(id));
+  return [...ids.filter((id) => !also.has(id)).map(find), ...(hidden.length ? [ALSO as typeof ALSO] : []), ...(open ? hidden.map(find) : [])];
+}
+
+function AlsoRow({ r, colSpan, open, onToggle }: { r: Review; colSpan: number; open: boolean; onToggle: () => void }) {
+  return (
+    <tr className="border-t border-line dark:border-slate-800">
+      <td colSpan={colSpan} className="px-3 py-2">
+        <button onClick={onToggle} aria-expanded={open} className="flex items-start gap-1 text-left text-xs text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white">
+          {open ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+          {r.also_approved!.text}
+        </button>
+      </td>
+    </tr>
+  );
+}
+
 // One row per option with the panel fields in short form; full wording on hover. Information only: no ranking.
-function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void }) {
+function GlanceGrid({ r, rec, mode, view, goal, onPick, alsoOpen, onAlso }: { r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void; alsoOpen: boolean; onAlso: () => void }) {
   const { claims, app } = useData();
-  if (goal !== "panel") return <GoalGrid r={r} mode={mode} view={view} goal={goal} onPick={onPick} />;
+  if (goal !== "panel") return <GoalGrid r={r} mode={mode} view={view} goal={goal} onPick={onPick} alsoOpen={alsoOpen} onAlso={onAlso} />;
   return (
     <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
       <table className="w-full min-w-[640px] text-left text-xs">
@@ -559,7 +581,8 @@ function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: Pati
               <tr className="border-t border-line bg-soft/60 dark:border-slate-800 dark:bg-slate-900/60">
                 <td colSpan={6} className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{g.label}</td>
               </tr>
-              {g.options.map((oid) => r.options.find((x) => x.id === oid)!).map((o) => {
+              {groupRows(r, g.options, alsoOpen).map((o) => {
+            if (o === ALSO) return <AlsoRow key={ALSO} r={r} colSpan={6} open={alsoOpen} onToggle={onAlso} />;
             const p = mode === "today" ? o.panel_today : o.panel;
             const ch = mode === "today" ? panelChanges(o.panel, o.panel_today) : null;
             const fit = p.fit.eligibility.map((e) => evaluate(e.claim, rec, r.id, e, { claims, classes: app.drug_classes }).result);
@@ -622,7 +645,7 @@ function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: Pati
 }
 
 // Every option's result for one goal, in the panel's order (FDA status, then strength, then latest data; never by result).
-function GoalGrid({ r, mode, view, goal, onPick }: { r: Review; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void }) {
+function GoalGrid({ r, mode, view, goal, onPick, alsoOpen, onAlso }: { r: Review; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void; alsoOpen: boolean; onAlso: () => void }) {
   const g = r.goals.find((x) => x.id === goal)!;
   return (
     <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
@@ -639,7 +662,8 @@ function GoalGrid({ r, mode, view, goal, onPick }: { r: Review; mode: Mode; view
               <tr className="border-t border-line bg-soft/60 dark:border-slate-800 dark:bg-slate-900/60">
                 <td colSpan={2} className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{grp.label}</td>
               </tr>
-              {grp.options.map((oid) => r.options.find((x) => x.id === oid)!).map((o) => {
+              {groupRows(r, grp.options, alsoOpen).map((o) => {
+                if (o === ALSO) return <AlsoRow key={ALSO} r={r} colSpan={2} open={alsoOpen} onToggle={onAlso} />;
                 const rows = (mode === "today" ? o.panel_today : o.panel).results.filter((x) => x.goal === goal);
                 return (
                   <tr key={o.id} className={cx("border-t border-line align-top dark:border-slate-800", o.chosen && "bg-ai-50/40 dark:bg-ai-700/10")}>
@@ -779,6 +803,8 @@ export function ReviewPage() {
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [showOthers, setShowOthers] = useState(false);
   const [goal, setGoal] = useState("panel");
+  const [alsoOpen, setAlsoOpen] = useState(false);
+  useEffect(() => setAlsoOpen(false), [id, dp]);
   const rec = get(id);
   const reviews = rec ? allReviews[rec.id] : undefined;
   const seed = rec ? seeds.find((s) => s.id === rec.id) : undefined;
@@ -910,7 +936,7 @@ export function ReviewPage() {
             )}
           </div>
           <div className="mt-1.5">
-            <GlanceGrid r={r} rec={rec} mode={mode} view={prefs.view} goal={goal} onPick={openCard} />
+            <GlanceGrid r={r} rec={rec} mode={mode} view={prefs.view} goal={goal} onPick={(id) => { if (r.also_approved?.options.includes(id)) setAlsoOpen(true); openCard(id); }} alsoOpen={alsoOpen} onAlso={() => setAlsoOpen(!alsoOpen)} />
           </div>
           <div className="mt-3">
             <Notice tone="amber" title="Results come from different trials and are not directly comparable.">
@@ -923,10 +949,18 @@ export function ReviewPage() {
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{g.label}</h3>
               <p className="mt-0.5 text-xs text-slate-500">{g.sort}</p>
               <ol className="mt-2 space-y-2">
-                {g.options.map((id) => {
-                  const o = r.options.find((x) => x.id === id)!;
-                  return <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} view={prefs.view} open={isOpen(o)} onToggle={() => toggle(o)} />;
-                })}
+                {groupRows(r, g.options, alsoOpen).map((o) =>
+                  o === ALSO ? (
+                    <li key={ALSO} className="rounded-xl border border-dashed border-line px-4 py-2 dark:border-slate-700">
+                      <button onClick={() => setAlsoOpen(!alsoOpen)} aria-expanded={alsoOpen} className="flex items-start gap-1 text-left text-sm text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white">
+                        {alsoOpen ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
+                        {r.also_approved!.text}
+                      </button>
+                    </li>
+                  ) : (
+                    <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} view={prefs.view} open={isOpen(o)} onToggle={() => toggle(o)} />
+                  ),
+                )}
               </ol>
             </div>
           ))}
