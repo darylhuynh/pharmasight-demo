@@ -70,6 +70,14 @@ function safetyRank(r: Result, trials: Record<string, Trial>): number {
   return 4;
 }
 
+function IconBtn({ label, onClick, active, children }: { label: string; onClick: () => void; active?: boolean; children: ReactNode }) {
+  return (
+    <button onClick={onClick} aria-label={label} title={label} aria-pressed={active} className={cx("rounded-full p-1.5 transition hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white", active && "text-brand-700 dark:text-brand-300")}>
+      {children}
+    </button>
+  );
+}
+
 function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
   const { drugs, trials } = useData();
   const prefs = usePrefs();
@@ -103,7 +111,12 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
           )}
         </>
       }
-      aside={<MatchPill pct={r.m.pct} capped={capped} />}
+      aside={
+        <button onClick={() => setWhy(!why)} aria-expanded={why} title="Why this match" className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
+          <MatchPill pct={r.m.pct} capped={capped} />
+          {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      }
       title={d.title}
       href={d.href}
       external={d.external}
@@ -126,27 +139,22 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
           )}
         </>
       }
-      actions={
+      tools={
         <>
-          <button onClick={() => setWhy(!why)} className="action">
-            {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Match details
-          </button>
           {!d.external && d.type !== "community" && (
-            <button onClick={() => { prefs.toggleSaved(d.id); toast(saved ? "Removed" : "Saved"); }} className="action">
-              {saved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />} {saved ? "Saved" : "Save"}
-            </button>
+            <IconBtn label={saved ? "Saved" : "Save"} onClick={() => { prefs.toggleSaved(d.id); toast(saved ? "Removed" : "Saved"); }} active={saved}>
+              {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
+            </IconBtn>
           )}
-          <button onClick={() => setWithin(!within)} className={cx("action", within && "!bg-slate-200 dark:!bg-slate-700")} aria-expanded={within}>
-            <SearchIcon className="h-3.5 w-3.5" /> Search within
-          </button>
-          <span className="ml-auto flex items-center gap-0.5 text-xs text-slate-400">
-            Good match?
-            {(["up", "down"] as const).map((v) => (
-              <button key={v} aria-label={v === "up" ? "Good match" : "Poor match"} onClick={() => { prefs.set("feedback", { ...prefs.feedback, [d.id]: v }); toast("Thanks for the feedback"); }} className={cx("rounded-full p-1 hover:bg-slate-200 dark:hover:bg-slate-700", prefs.feedback[d.id] === v && "text-brand-600")}>
-                {v === "up" ? <ThumbsUp className="h-3.5 w-3.5" /> : <ThumbsDown className="h-3.5 w-3.5" />}
-              </button>
-            ))}
-          </span>
+          <IconBtn label="Search within" onClick={() => setWithin(!within)} active={within}>
+            <SearchIcon className="h-4 w-4" />
+          </IconBtn>
+          <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden />
+          {(["up", "down"] as const).map((v) => (
+            <IconBtn key={v} label={v === "up" ? "Good match" : "Poor match"} onClick={() => { prefs.set("feedback", { ...prefs.feedback, [d.id]: v }); toast("Thanks for the feedback"); }} active={prefs.feedback[d.id] === v}>
+              {v === "up" ? <ThumbsUp className="h-4 w-4" /> : <ThumbsDown className="h-4 w-4" />}
+            </IconBtn>
+          ))}
         </>
       }
     >
@@ -193,6 +201,21 @@ function qualityOf(r: Result): Quality {
   return r.m.pct >= 85 ? "strong" : r.m.pct >= 60 ? "good" : "weak";
 }
 
+// One filtering rule for both the list and the sidebar counts, so a number always equals what clicking it shows.
+function applyFilters(results: Result[], f: Filters, tab: string, trials: Record<string, Trial>, generatedAt: string): Result[] {
+  const types = TABS.find((t) => t.id === tab)!.types;
+  let rs = types.length ? results.filter((r) => types.includes(r.doc.type)) : results;
+  if (f.phase3) rs = rs.filter((r) => r.doc.type === "trial" && trials[r.doc.id]?.phases.includes("PHASE3"));
+  if (f.recruiting) rs = rs.filter((r) => r.doc.type === "trial" && r.doc.status === "RECRUITING");
+  if (f.us) rs = rs.filter((r) => r.doc.type === "trial" && r.doc.us_sites);
+  if (f.since) {
+    const cutoff = `${parseInt(generatedAt.slice(0, 4), 10) - f.since}${generatedAt.slice(4, 10)}`;
+    rs = rs.filter((r) => (r.doc.updated ?? "") >= cutoff);
+  }
+  if (f.quality) rs = rs.filter((r) => qualityOf(r) === f.quality);
+  return rs;
+}
+
 function Bar({ label, n, total, tone = "bg-brand-500", active, onClick }: { label: string; n: number; total: number; tone?: string; active?: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} disabled={!n && !active} aria-pressed={active} className={cx("flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition hover:bg-white disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent dark:hover:bg-slate-800", active && "bg-white font-semibold ring-1 ring-brand-400 dark:bg-slate-800")}>
@@ -208,20 +231,21 @@ function Bar({ label, n, total, tone = "bg-brand-500", active, onClick }: { labe
 function Findings({ results, tab, filters, setTab, setFilters }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void }) {
   const { trials, publications, feed } = useData();
   const total = results.length;
-  const q = (k: Quality) => results.filter((r) => qualityOf(r) === k).length;
-  const byType = TABS.slice(1).map((t) => ({ id: t.id, label: t.label, n: results.filter((r) => t.types.includes(r.doc.type)).length }));
-  const trialRes = results.filter((r) => r.doc.type === "trial");
+  // Each count is what the list would show after clicking it, with the other filters still applied.
+  const count = (patch: Filters, t = tab) => applyFilters(results, { ...filters, ...patch }, t, trials, feed.generated_at).length;
+  const q = (k: Quality) => count({ quality: k });
+  const byType = TABS.slice(1).map((t) => ({ id: t.id, label: t.label, n: count({}, t.id) }));
   const stats: [keyof Filters, string, number][] = [
-    ["phase3", "Phase 3", trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3")).length],
-    ["recruiting", "Recruiting", trialRes.filter((r) => r.doc.status === "RECRUITING").length],
-    ["us", "US sites", trialRes.filter((r) => r.doc.us_sites).length],
+    ["phase3", "Phase 3", count({ quality: undefined, phase3: true }, "trial")],
+    ["recruiting", "Recruiting", count({ quality: undefined, recruiting: true }, "trial")],
+    ["us", "US sites", count({ quality: undefined, us: true }, "trial")],
   ];
   const dates = results.map((r) => (r.doc.pmid ? publications[r.doc.pmid]?.available_from : r.doc.updated)).filter(Boolean).sort() as string[];
   const setQuality = (k: Quality) => setFilters({ ...filters, quality: filters.quality === k ? undefined : k });
   return (
     <SideCard title="About these results">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
-      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter.</div>
+      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter; each number shows what you'll get with your other filters applied.</div>
       <div className="label mt-4 mb-1">How well they match</div>
       <div className="space-y-0.5">
         <Bar label="Strong (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
@@ -261,8 +285,7 @@ function Findings({ results, tab, filters, setTab, setFilters }: { results: Resu
           </p>
           <div className="mt-1.5 grid grid-cols-2 gap-2 text-center">
             {([2, 5] as const).map((y) => {
-              const cutoff = `${parseInt(feed.generated_at.slice(0, 4), 10) - y}${feed.generated_at.slice(4, 10)}`;
-              const n = results.filter((r) => (r.doc.updated ?? "") >= cutoff).length;
+              const n = count({ since: y });
               return (
                 <button key={y} disabled={!n} aria-pressed={filters.since === y} onClick={() => setFilters({ ...filters, since: filters.since === y ? undefined : y })} className={cx("rounded-lg bg-white py-1.5 text-xs transition hover:ring-1 hover:ring-brand-300 disabled:opacity-50 dark:bg-slate-800", filters.since === y && "ring-2 ring-brand-500")}>
                   <span className="block text-base font-bold">{n}</span>
@@ -572,23 +595,17 @@ export function SearchPage() {
     nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}`);
   };
   const list = useMemo(() => {
-    const types = TABS.find((t) => t.id === tab)!.types;
-    let rs = types.length ? outcome.results.filter((r) => types.includes(r.doc.type)) : outcome.results;
-    if (filters.phase3) rs = rs.filter((r) => r.doc.type === "trial" && data.trials[r.doc.id]?.phases.includes("PHASE3"));
-    if (filters.recruiting) rs = rs.filter((r) => r.doc.status === "RECRUITING");
-    if (filters.us) rs = rs.filter((r) => r.doc.us_sites);
-    if (filters.since) {
-      const cutoff = `${parseInt(data.feed.generated_at.slice(0, 4), 10) - filters.since}${data.feed.generated_at.slice(4, 10)}`;
-      rs = rs.filter((r) => (r.doc.updated ?? "") >= cutoff);
-    }
+    let rs = applyFilters(outcome.results, filters, tab, data.trials, data.feed.generated_at);
     const byDate = (a: Result, b: Result) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? "");
     const bucket = (r: Result) => (r.m.excludedReasons.length ? 0 : r.m.pct >= 85 ? 3 : r.m.pct >= 60 ? 2 : 1);
     if (sort === "newest") rs = [...rs].sort(byDate);
-    else if (sort === "oldest") rs = [...rs].filter((r) => r.doc.updated).sort((a, b) => -byDate(a, b));
+    else if (sort === "oldest") rs = [...rs].sort((a, b) => (a.doc.updated ? 0 : 1) - (b.doc.updated ? 0 : 1) || -byDate(a, b));
     else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || byDate(a, b));
-    if (filters.quality) return { ok: rs.filter((r) => qualityOf(r) === filters.quality), capped: [] };
+    if (filters.quality) return { ok: rs, capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
   }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
+  const filtering = Object.values(filters).some(Boolean);
+  useEffect(() => setShowCapped(filtering), [filtering]);
   const activeFilters: [keyof Filters, string][] = [
     ...(filters.quality ? [["quality", QUALITY_LABEL[filters.quality]] as [keyof Filters, string]] : []),
     ...(filters.since ? [["since", `Last ${filters.since} years`] as [keyof Filters, string]] : []),
@@ -746,7 +763,8 @@ export function SearchPage() {
         )}
         <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line px-3 pt-2.5 dark:border-slate-800">
           <span className="flex items-center gap-1 text-xs text-slate-500">
-            <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length}
+            <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length + list.capped.length}
+            {list.capped.length > 0 && ` (${list.ok.length} ${list.ok.length === 1 ? "match" : "matches"}, ${list.capped.length} not a match)`}
             {activeFilters.length > 0 ? ":" : ""}
           </span>
           {activeFilters.map(([k, label]) => (

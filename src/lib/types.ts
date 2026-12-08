@@ -203,7 +203,7 @@ export interface Trial {
   locations: { count: number; countries: string[]; us_states: string[] };
   has_results: boolean;
   outcomes: { type: string; title: string; unit: string | null; param: string | null; class: string | null; values: { group: string; value: string; lower: string | null; upper: string | null }[]; analysis: { param_type: string; value: string; ci_lower: string; ci_upper: string; p_value: string } | null; time_frame: string }[];
-  adverse_events: { time_frame: string; groups: { title: string; deaths: (number | null)[]; serious: (number | null)[]; other: (number | null)[] }[]; top_serious: { term: string; organ_system: string; stats: Record<string, (number | null)[]> }[] } | null;
+  adverse_events: { time_frame: string; groups: { id: string; title: string; deaths: (number | null)[]; serious: (number | null)[]; other: (number | null)[] }[]; top_serious: { term: string; organ_system: string; stats: Record<string, (number | null)[]> }[] } | null;
   baseline: { groups: string[]; total_n: string | null; measures: { title: string; param: string | null; unit: string | null; rows: { label: string | null; total: string | null; spread: string | null; by_group: Record<string, string> }[] }[] } | null;
   claims: string[];
   publications: string[];

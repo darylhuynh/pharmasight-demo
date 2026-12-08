@@ -9,7 +9,7 @@ import type { Trial } from "../lib/types";
 import { Demographics } from "./Drug";
 import { NotFound } from "./NotFound";
 
-type TabId = "overview" | "eligibility" | "people" | "results";
+type TabId = "overview" | "eligibility" | "people" | "safety" | "results";
 
 export function trialLabel(t: Trial): string {
   return t.acronym ?? /\(([A-Z][A-Za-z0-9-]+)\)$/.exec(t.plain_title)?.[1] ?? t.id;
@@ -17,6 +17,124 @@ export function trialLabel(t: Trial): string {
 
 function phaseLabel(p: string[]) {
   return p.map((x) => x.replace("PHASE", "Phase ")).join("/") || "Phase n/a";
+}
+
+const pct = (n: number | null, of: number | null) => (n != null && of ? Math.round((100 * n) / of) : 0);
+
+function TrialSideEffects({ t }: { t: Trial }) {
+  const { drugs } = useData();
+  const ae = t.adverse_events;
+  const drugLinks = (
+    <div className="mt-4">
+      <h2 className="mb-1 text-base font-semibold">What's known about the drugs in this trial</h2>
+      <ul className="space-y-1 text-sm">
+        {t.drugs.map((id) => {
+          const d = drugs[id];
+          const name = d ? `${d.name}${d.brand ? ` (${d.brand})` : ""}` : id.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+          return (
+            <li key={id}>
+              {d?.side_effects || d?.key_facts?.side_effects ? (
+                <Link to={d.option ? `/option/${id}` : `/drug/${id}?tab=safety`} className="link">
+                  {name}: known side effects from its FDA label →
+                </Link>
+              ) : (
+                <span>
+                  {name}: <span className="text-slate-500">no FDA label in our sources (still investigational, or not covered in this demo).</span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+  if (!ae) {
+    const status = t.status.replace(/_/g, " ").toLowerCase();
+    return (
+      <div className="mt-3">
+        <Notice tone="sky" title="No side-effect results released yet.">
+          Side effects are recorded throughout a trial, but this one hasn't released them. It is {status}
+          {t.enrollment ? ` (${t.enrollment} people ${t.status === "RECRUITING" ? "planned" : "enrolled"})` : ""}, and main data collection {t.status === "COMPLETED" || t.status === "UNKNOWN" ? "was expected to finish" : "is expected to finish"} around {monthLabel(t.dates.primary_completion)}.{" "}
+          {t.status === "UNKNOWN" ? "The sponsor hasn't updated the registry recently, so its status is unknown." : "Results, including side effects, usually appear on ClinicalTrials.gov or in a journal after that."}
+        </Notice>
+        <p className="mt-2 text-xs text-slate-500">
+          {t.publications.length ? "Related publications are listed on the Overview tab." : "None of the publications Pharmasight collected report results from this trial."} Registry record retrieved {dayLabel(t.retrieved_at.slice(0, 10))}.
+        </p>
+        {drugLinks}
+      </div>
+    );
+  }
+  const top = [...ae.top_serious]
+    .map((e) => ({ ...e, total: ae.groups.reduce((sum, g) => sum + (e.stats[g.id]?.[0] ?? 0), 0) }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 8);
+  return (
+    <div className="mt-3 space-y-4">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[480px] text-left text-sm">
+          <thead className="border-b border-line text-xs text-slate-500 dark:border-slate-800">
+            <tr>
+              <th className="py-2 pr-3 font-medium">Group</th>
+              <th className="py-2 pr-3 font-medium">Serious side effects</th>
+              <th className="py-2 font-medium">Deaths, any cause, during follow-up</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ae.groups.map((g) => (
+              <tr key={g.id} className="border-b border-line last:border-0 dark:border-slate-800">
+                <td className="py-2 pr-3 font-medium">{g.title}</td>
+                <td className="py-2 pr-3 tabular-nums">
+                  <strong>{pct(g.serious[0], g.serious[1])}%</strong> <span className="text-xs text-slate-500">({g.serious[0]} of {g.serious[1]})</span>
+                </td>
+                <td className="py-2 tabular-nums">{g.deaths[0] != null ? `${g.deaths[0]} of ${g.deaths[1]}` : "not reported"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {top.length > 0 && (
+        <div>
+          <h2 className="mb-1 text-base font-semibold">Most common serious side effects</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[480px] text-left text-sm">
+              <thead className="border-b border-line text-xs text-slate-500 dark:border-slate-800">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">Side effect</th>
+                  {ae.groups.map((g) => (
+                    <th key={g.id} className="py-2 pr-3 font-medium">
+                      {g.title}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {top.map((e) => (
+                  <tr key={e.term} className="border-b border-line last:border-0 dark:border-slate-800">
+                    <td className="py-1.5 pr-3">
+                      {e.term}
+                      <span className="block text-[11px] text-slate-500">{e.organ_system}</span>
+                    </td>
+                    {ae.groups.map((g) => {
+                      const v = e.stats[g.id];
+                      return (
+                        <td key={g.id} className="py-1.5 pr-3 tabular-nums">
+                          {v ? `${v[0]} (${pct(v[0], v[1])}%)` : "—"}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <p className="text-xs text-slate-500">
+        {ae.time_frame}. From the trial's posted results on ClinicalTrials.gov, retrieved {dayLabel(t.retrieved_at.slice(0, 10))}.
+      </p>
+      {drugLinks}
+    </div>
+  );
 }
 
 export function TrialPage() {
@@ -51,6 +169,7 @@ export function TrialPage() {
             { id: "overview", label: "Overview" },
             { id: "eligibility", label: "Who can join" },
             { id: "people", label: "Who joined" },
+            { id: "safety", label: "Side effects" },
             { id: "results", label: "Posted results" },
           ]}
         />
@@ -170,6 +289,8 @@ export function TrialPage() {
             <Demographics trial={t} momAge={67} />
           </div>
         )}
+
+        {tab === "safety" && <TrialSideEffects t={t} />}
 
         {tab === "results" && (
           <div className="mt-3 space-y-3">

@@ -8,7 +8,8 @@ export function Avatar({ label, tone = "brand" }: { label: string; tone?: "brand
   return <span className={cx("flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white", t)}>{label}</span>;
 }
 
-export function PostCard({ avatar, meta, title, href, external, flairs, children, actions, aside, dim }: { avatar: ReactNode; meta: ReactNode; title: ReactNode; href?: string; external?: boolean; flairs?: ReactNode; children?: ReactNode; actions?: ReactNode; aside?: ReactNode; dim?: boolean }) {
+// tools sit at the right end of the tag row, which keeps compact cards one row shorter than a separate action bar.
+export function PostCard({ avatar, meta, title, href, external, flairs, children, actions, aside, dim, tools }: { avatar: ReactNode; meta: ReactNode; title: ReactNode; href?: string; external?: boolean; flairs?: ReactNode; children?: ReactNode; actions?: ReactNode; aside?: ReactNode; dim?: boolean; tools?: ReactNode }) {
   const t = href ? (
     external ? (
       <a href={href} target="_blank" rel="noreferrer" className="hover:underline">
@@ -32,7 +33,12 @@ export function PostCard({ avatar, meta, title, href, external, flairs, children
           {aside}
         </div>
         <h3 className="mt-1.5 text-lg font-semibold leading-snug text-slate-900 dark:text-white">{t}</h3>
-        {flairs && <div className="mt-1.5 flex flex-wrap gap-1.5">{flairs}</div>}
+        {(flairs || tools) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {flairs}
+            {tools && <div className="ml-auto flex items-center gap-0.5 text-slate-500">{tools}</div>}
+          </div>
+        )}
         {children && <div className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{children}</div>}
         {actions && <div className="mt-2.5 flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
