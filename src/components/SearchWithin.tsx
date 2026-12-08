@@ -64,7 +64,7 @@ function flatten(cs: Comment[] = []): Comment[] {
 
 function passagesFor(doc: SearchDoc, data: AppData): Passage[] {
   const fromClaims = (cs: Claim[]) => cs.map((c) => ({ label: `${c.endpoint} · ${c.source.source_name}`, text: claimSentence(c), cite: c.id }));
-  if (doc.drug && data.drugs[doc.drug]) {
+  if (["treatment", "supportive-care", "local-treatment"].includes(doc.type) && doc.drug && data.drugs[doc.drug]) {
     const d = data.drugs[doc.drug];
     const ids = new Set([...(d.claims ?? []), ...data.claimList.filter((c) => c.drug === doc.drug && c.kind !== "eligibility").map((c) => c.id)]);
     return fromClaims([...ids].map((id) => data.claims[id]).filter(Boolean));

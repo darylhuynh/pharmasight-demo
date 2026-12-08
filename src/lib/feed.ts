@@ -48,19 +48,24 @@ export interface Ranked {
 const SPECIFIC = new Set(["enhertu", "her2", "lorlatinib", "alectinib", "brigatinib"]);
 
 export function rankFeed(items: FeedItem[], searches: { label: string; q: string }[], reasonPrefix: string): Ranked[] {
-  const prepared = searches.map((s) => ({ label: s.label, groups: termGroups(s.q) })).filter((s) => s.groups.length);
+  const prepared = searches.map((s) => ({ label: s.label, groups: termGroups(s.q) }));
   return items.map((item) => {
     const hay = textOf(item);
-    let best = { score: 0, label: "" };
+    let best = { score: 0, label: "", broad: false };
     for (const s of prepared) {
+      // A broad topic such as "cancer" has no narrowing terms, so everything new matches it, ranked last.
+      if (!s.groups.length) {
+        if (!best.score) best = { score: 0.05, label: s.label, broad: true };
+        continue;
+      }
       const matched = s.groups.filter((g) => g.some((alt) => hay.includes(alt)));
       const specific = s.groups.filter((g) => SPECIFIC.has(g[0]));
       if (specific.length && !specific.some((g) => matched.includes(g))) continue;
       if (!specific.length && matched.length < Math.max(1, Math.ceil(s.groups.length / 2))) continue;
       const score = matched.length / s.groups.length + matched.length * 0.1;
-      if (score > best.score) best = { score, label: s.label };
+      if (score > best.score) best = { score, label: s.label, broad: false };
     }
-    return { item, score: best.score, reason: best.score ? `${reasonPrefix} “${best.label}”` : null };
+    return { item, score: best.score, reason: best.score ? `${reasonPrefix} “${best.label}”${best.broad ? ", a broad topic" : ""}` : null };
   });
 }
 

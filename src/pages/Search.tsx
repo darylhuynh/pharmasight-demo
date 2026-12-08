@@ -7,6 +7,7 @@ import { decisionPoints, profileSearch, usePatients, type FacetSource } from "..
 import { chipsFromFacets, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, type Result } from "../lib/search";
+import type { Trial } from "../lib/types";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
@@ -45,7 +46,32 @@ function understood(f: QueryFacets): string {
   return s + ".";
 }
 
-function ResultPost({ r }: { r: Result }) {
+const SAFETY_WORDS = /safety|adverse|toxicit|tolerab|patient-reported|side effect/i;
+
+// What a trial posted about serious side effects, per treatment group.
+function trialSafety(t: Trial | undefined): string {
+  const groups = t?.adverse_events?.groups.filter((g) => g.serious[1]) ?? [];
+  if (!groups.length) return "No side-effect results posted on ClinicalTrials.gov yet.";
+  return (
+    "Serious side effects: " +
+    groups
+      .slice(0, 2)
+      .map((g) => `${g.serious[0]} of ${g.serious[1]} people (${Math.round((100 * (g.serious[0] ?? 0)) / (g.serious[1] ?? 1))}%) in ${g.title}`)
+      .join("; ") +
+    "."
+  );
+}
+
+function safetyRank(r: Result, trials: Record<string, Trial>): number {
+  const d = r.doc;
+  if (TREAT_TYPES.includes(d.type)) return 0;
+  if (d.type === "trial") return trials[d.id]?.adverse_events ? 1 : 3;
+  if (d.type === "publication") return SAFETY_WORDS.test(d.title) ? 2 : 3;
+  return 4;
+}
+
+function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
+  const { drugs, trials } = useData();
   const prefs = usePrefs();
   const toast = useToast();
   const [why, setWhy] = useState(false);
@@ -54,6 +80,8 @@ function ResultPost({ r }: { r: Result }) {
   const capped = r.m.excludedReasons.length > 0;
   const saved = prefs.saved.includes(d.id);
   const [av, tone] = AVATAR[d.type] ?? ["?", "brand"];
+  const drug = d.drug ? drugs[d.drug] : undefined;
+  const sideEffects = safety && TREAT_TYPES.includes(d.type) ? drug?.key_facts?.side_effects : undefined;
   return (
     <PostCard
       dim={capped}
@@ -82,6 +110,12 @@ function ResultPost({ r }: { r: Result }) {
       flairs={
         <>
           {d.type === "treatment" && !d.id.startsWith("option-") && <Badge tone="emerald">FDA-approved</Badge>}
+          {(d.type === "trial" || d.type === "publication") && drug?.brand && (
+            <Badge tone="brand" title={`${drug.brand} is the brand name of ${drug.name.toLowerCase()}`}>
+              <Pill className="h-3 w-3" /> {drug.brand} ({drug.name.toLowerCase()})
+            </Badge>
+          )}
+          {safety && d.type === "publication" && SAFETY_WORDS.test(d.title) && <Badge tone="amber">Reports side effects</Badge>}
           {d.type === "trial" && d.status === "RECRUITING" && <Badge tone="emerald">Recruiting</Badge>}
           {d.type === "trial" && d.us_sites && <Badge>US sites</Badge>}
           {d.type === "trial" && d.has_results && <Badge tone="brand">Results posted</Badge>}
@@ -116,7 +150,15 @@ function ResultPost({ r }: { r: Result }) {
         </>
       }
     >
-      {d.headline && <TemplateText t={d.headline} />}
+      {sideEffects ? (
+        <span>
+          <span className="font-semibold">Side effects: </span>
+          <TemplateText t={sideEffects} citeOnce />
+        </span>
+      ) : (
+        d.headline && <TemplateText t={d.headline} />
+      )}
+      {safety && d.type === "trial" && <span className="block text-slate-600 dark:text-slate-400">{trialSafety(trials[d.id])}</span>}
       {d.statement && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{d.statement}”</span>}
       {capped && (
         <div className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-300">
@@ -127,6 +169,7 @@ function ResultPost({ r }: { r: Result }) {
       {why && (
         <div className="mt-2 rounded-xl bg-white p-3 dark:bg-slate-800">
           <MatchReasons m={r.m} />
+          <p className="mt-2 text-[11px] text-slate-500">Match % shows how well the drug, cancer, and patient details in this result fit your search. It is not a rating of the treatment{safety ? ", and it doesn't measure side effects; your question sets the order and what each result shows" : ""}.</p>
         </div>
       )}
       {within && <SearchWithin doc={d} onClose={() => setWithin(false)} />}
@@ -136,6 +179,7 @@ function ResultPost({ r }: { r: Result }) {
 
 type Quality = "strong" | "good" | "weak" | "none";
 interface Filters {
+  since?: 2 | 5;
   quality?: Quality;
   phase3?: boolean;
   recruiting?: boolean;
@@ -211,10 +255,22 @@ function Findings({ results, tab, filters, setTab, setFilters }: { results: Resu
       </div>
       {dates.length > 0 && (
         <>
-          <div className="label mt-4 mb-1">Evidence dates</div>
+          <div className="label mt-4 mb-1">Published or updated</div>
           <p className="text-xs">
             {monthLabel(dates[0])} to {monthLabel(dates[dates.length - 1])}
           </p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2 text-center">
+            {([2, 5] as const).map((y) => {
+              const cutoff = `${parseInt(feed.generated_at.slice(0, 4), 10) - y}${feed.generated_at.slice(4, 10)}`;
+              const n = results.filter((r) => (r.doc.updated ?? "") >= cutoff).length;
+              return (
+                <button key={y} disabled={!n} aria-pressed={filters.since === y} onClick={() => setFilters({ ...filters, since: filters.since === y ? undefined : y })} className={cx("rounded-lg bg-white py-1.5 text-xs transition hover:ring-1 hover:ring-brand-300 disabled:opacity-50 dark:bg-slate-800", filters.since === y && "ring-2 ring-brand-500")}>
+                  <span className="block text-base font-bold">{n}</span>
+                  Last {y} years
+                </button>
+              );
+            })}
+          </div>
         </>
       )}
       <p className="mt-3 text-[11px] text-slate-500">Sources checked {dayLabel(feed.generated_at.slice(0, 10))}.</p>
@@ -234,7 +290,7 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
   );
 }
 
-function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void }) {
+function Summary({ results, facets, onTab, safety }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void; safety: boolean }) {
   const { drugs, trials, publications, app, classAlk } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
@@ -304,7 +360,7 @@ function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryF
                 </Link>
                 <span className="text-xs text-slate-500">{selected.doc.subtitle}</span>
               </div>
-              <KeyFacts drug={drug} />
+              <KeyFacts drug={drug} first={safety ? "side_effects" : undefined} />
               <div className="flex flex-wrap gap-x-4 gap-y-1 pb-1 text-xs font-semibold">
                 <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}?tab=results`} className="text-brand-700 hover:underline dark:text-brand-300">
                   Full trial results →
@@ -445,14 +501,17 @@ export function SearchPage() {
   const [facets, setFacets] = useState<QueryFacets>(initial);
   const [edited, setEdited] = useState(false);
   const [tab, setTab] = useState("all");
-  const [sort, setSort] = useState<"best" | "newest">("best");
+  const [sort, setSort] = useState<"best" | "newest" | "oldest">("best");
   const [showCapped, setShowCapped] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
+  const [safetyOff, setSafetyOff] = useState(false);
 
   useEffect(() => {
     setFacets(initial);
     setEdited(false);
     setFilters({});
+    setSort("best");
+    setSafetyOff(false);
     setTab(base?.intent === "trials" ? "trial" : "all");
   }, [initial, base]);
   useEffect(() => {
@@ -463,6 +522,7 @@ export function SearchPage() {
 
   const chips: Chip[] = useMemo(() => (!edited && base ? base.chips : chipsFromFacets(facets)), [edited, base, facets]);
   const prompts = useMemo(() => (edited || !base ? promptsFor(facets) : base.prompts), [edited, base, facets]);
+  const safety = base?.intent === "safety" && !safetyOff;
   const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : q, confidence), [data.index, facets, q, rec, override, confidence]);
   const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;
   const saveSpec = rec ? { q: override, patient: rec.id, dp, label: `${rec.patient.nickname} · ${dpTitle}${override ? ` + ${override}` : ""}` } : { q, label: q };
@@ -478,19 +538,28 @@ export function SearchPage() {
     if (filters.phase3) rs = rs.filter((r) => r.doc.type === "trial" && data.trials[r.doc.id]?.phases.includes("PHASE3"));
     if (filters.recruiting) rs = rs.filter((r) => r.doc.status === "RECRUITING");
     if (filters.us) rs = rs.filter((r) => r.doc.us_sites);
-    if (sort === "newest") rs = [...rs].sort((a, b) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
+    if (filters.since) {
+      const cutoff = `${parseInt(data.feed.generated_at.slice(0, 4), 10) - filters.since}${data.feed.generated_at.slice(4, 10)}`;
+      rs = rs.filter((r) => (r.doc.updated ?? "") >= cutoff);
+    }
+    const byDate = (a: Result, b: Result) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? "");
+    const bucket = (r: Result) => (r.m.excludedReasons.length ? 0 : r.m.pct >= 85 ? 3 : r.m.pct >= 60 ? 2 : 1);
+    if (sort === "newest") rs = [...rs].sort(byDate);
+    else if (sort === "oldest") rs = [...rs].filter((r) => r.doc.updated).sort((a, b) => -byDate(a, b));
+    else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || byDate(a, b));
     if (filters.quality) return { ok: rs.filter((r) => qualityOf(r) === filters.quality), capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
-  }, [outcome, tab, sort, filters, data.trials]);
+  }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
   const activeFilters: [keyof Filters, string][] = [
     ...(filters.quality ? [["quality", QUALITY_LABEL[filters.quality]] as [keyof Filters, string]] : []),
+    ...(filters.since ? [["since", `Last ${filters.since} years`] as [keyof Filters, string]] : []),
     ...(filters.phase3 ? [["phase3", "Phase 3"] as [keyof Filters, string]] : []),
     ...(filters.recruiting ? [["recruiting", "Recruiting"] as [keyof Filters, string]] : []),
     ...(filters.us ? [["us", "US sites"] as [keyof Filters, string]] : []),
   ];
   const changeTab = (t: string) => {
     setTab(t);
-    if (t !== "trial" && t !== "all") setFilters({ quality: filters.quality });
+    if (t !== "trial" && t !== "all") setFilters({ quality: filters.quality, since: filters.since });
   };
 
   const remove = (f: FacetKey) => {
@@ -568,10 +637,14 @@ export function SearchPage() {
                 ))}
               </select>
             )}
-            <select value={sort} onChange={(e) => setSort(e.target.value as "best" | "newest")} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Sort">
-              <option value="best">Best match</option>
-              <option value="newest">Newest</option>
-            </select>
+            <label className="flex items-center gap-1 text-xs text-slate-500">
+              Sort by
+              <select value={sort} onChange={(e) => setSort(e.target.value as "best" | "newest" | "oldest")} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" aria-label="Sort">
+                <option value="best">Best match, then newest</option>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+              </select>
+            </label>
           </div>
         </div>
         <div className="mt-2 flex gap-1 overflow-x-auto px-2 scrollbar-thin">
@@ -602,6 +675,14 @@ export function SearchPage() {
         )}
         <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
           <span className="text-xs text-slate-500">{rec ? "Searching with:" : "Filters:"}</span>
+          {safety && (
+            <span className="chip border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" title="Results are ordered and summarized for side effects">
+              Question: side effects
+              <button onClick={() => setSafetyOff(true)} aria-label="Remove side effects question" className="rounded-full hover:bg-amber-100">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
           {chips.filter((c) => facets[c.facet] !== undefined).map((c) => (
             <span key={c.facet + c.label} title={c.detail ?? FACET_LABEL[c.facet]} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
               {c.label}
@@ -651,9 +732,9 @@ export function SearchPage() {
           </div>
         )}
         <div className="mt-3">
-          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} />}
+          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} safety={safety} />}
           {list.ok.map((r) => (
-            <ResultPost key={r.doc.id} r={r} />
+            <ResultPost key={r.doc.id} r={r} safety={safety} />
           ))}
           {list.ok.length === 0 && <p className="px-3 py-8 text-center text-sm text-slate-500">No matching results.</p>}
           {list.capped.length > 0 && (
@@ -661,7 +742,7 @@ export function SearchPage() {
               <button onClick={() => setShowCapped(!showCapped)} className="flex w-full items-center gap-1 px-3 py-2 text-sm font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400">
                 {showCapped ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />} Not a match for your search ({list.capped.length})
               </button>
-              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} />)}
+              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} safety={safety} />)}
             </div>
           )}
         </div>

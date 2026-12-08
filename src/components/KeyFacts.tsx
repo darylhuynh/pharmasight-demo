@@ -30,9 +30,10 @@ export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string>> {
   return drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {});
 }
 
-export function KeyFacts({ drug }: { drug: Drug }) {
+export function KeyFacts({ drug, first }: { drug: Drug; first?: KeyFact }) {
   const facts = keyFactsOf(drug);
-  const keys = (Object.keys(KEY_FACT_LABEL) as KeyFact[]).filter((k) => facts[k]);
+  const order = Object.keys(KEY_FACT_LABEL) as KeyFact[];
+  const keys = (first ? [first, ...order.filter((k) => k !== first)] : order).filter((k) => facts[k]);
   return (
     <dl className="divide-y divide-line dark:divide-slate-800">
       {keys.map((k) => {

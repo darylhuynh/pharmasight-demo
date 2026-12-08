@@ -167,13 +167,17 @@ export function HomePage() {
             ? `New items related to your ${history.length} recent searches.`
             : "Everything new from the sources Pharmasight checks."}
       </p>
-      {tab === "you" && !saved.length && (
-        <div className="card mx-1 mb-3 p-4">
-          <div className="font-semibold">Save a search to build your feed</div>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Run a search and click Save search. New trials, papers, and FDA updates that match it will appear here.</p>
+      {tab === "you" && (!saved.length || recentToSave.length > 0) && (
+        <div className={saved.length ? "mx-1 mb-3 rounded-xl bg-soft px-3 py-2.5 dark:bg-slate-900" : "card mx-1 mb-3 p-4"}>
+          {!saved.length && (
+            <>
+              <div className="font-semibold">Save a search to build your feed</div>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Run a search and click Save search. New trials, papers, and FDA updates that match it will appear here.</p>
+            </>
+          )}
           {recentToSave.length > 0 && (
             <>
-              <div className="mt-3 text-xs font-semibold text-slate-500">Or save one of your recent searches</div>
+              <div className={saved.length ? "text-xs font-semibold text-slate-500" : "mt-3 text-xs font-semibold text-slate-500"}>{saved.length ? "Add more of your recent searches" : "Or save one of your recent searches"}</div>
               <ul className="mt-1 space-y-1">
                 {recentToSave.map((h) => (
                   <li key={h.at} className="flex items-center justify-between gap-2 text-sm">
