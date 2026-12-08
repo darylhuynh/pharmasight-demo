@@ -19,8 +19,8 @@ const LAZY_FILES: Record<LazyKey, string> = {
   sources: "sources.json",
   ingestion: "ingestion.json",
   conflicts: "conflicts.json",
-  vault: "vault-mom.json",
-  reviews: "vault-mom-reviews.json",
+  vault: "vault-patients.json",
+  reviews: "vault-reviews.json",
 };
 
 async function fetchJson(file: string): Promise<unknown> {

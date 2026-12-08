@@ -396,7 +396,7 @@ function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: Revie
       <dl className="divide-y divide-line dark:divide-slate-800">
         {o.what_it_is && (
           <PanelField label="What it is">
-            {o.what_it_is.text}
+            <TemplateText t={o.what_it_is.text} />
             {o.what_it_is.page && (
               <Link to={o.what_it_is.page} className="ml-1.5 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
                 About this option
@@ -751,8 +751,8 @@ function FamilyNotes({ rec, index }: { rec: PatientRecord; index: number }) {
 export function ReviewPage() {
   const { id = "mom", dp } = useParams();
   const { claims, app } = useData();
-  const reviews = useLoaded("reviews");
-  const vault = useLoaded("vault");
+  const allReviews = useLoaded("reviews");
+  const seeds = useLoaded("vault");
   const { get } = usePatients();
   const prefs = usePrefs();
   const [params] = useSearchParams();
@@ -766,14 +766,16 @@ export function ReviewPage() {
   const [showOthers, setShowOthers] = useState(false);
   const [goal, setGoal] = useState("panel");
   const rec = get(id);
-  const r = reviews.decision_points.find((x) => x.id === dp);
+  const reviews = rec ? allReviews[rec.id] : undefined;
+  const seed = rec ? seeds.find((s) => s.id === rec.id) : undefined;
+  const r = reviews?.decision_points.find((x) => x.id === dp);
   const facets = useMemo(() => (rec && dp ? chipsFromFacets(searchFacets(rec, dp)) : []), [rec, dp]);
   if (!rec) return <NotFound />;
-  if (!rec.hasReviews || !r) return <Navigate to={`/search?patient=${rec.id}&dp=${dp ?? ""}`} replace />;
+  if (!rec.hasReviews || !reviews || !seed || !r) return <Navigate to={`/search?patient=${rec.id}&dp=${dp ?? ""}`} replace />;
   const chosen = r.options.find((o) => o.chosen)!;
   const others = r.options.filter((o) => !o.chosen);
   const fields = allFields(rec);
-  const seedFields = allFields({ ...vault, id: rec.id, hasReviews: true });
+  const seedFields = allFields(seed);
   const missing = r.missing_data.filter((m) => {
     const f = fields.find((x) => fieldName(x) === m.field);
     const seed = seedFields.find((x) => fieldName(x) === m.field);
@@ -782,7 +784,7 @@ export function ReviewPage() {
   const added = r.missing_data.length - missing.length;
   const checks = recordChecks(rec, r);
   const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
-  const draft = txIndex >= 0 ? draftFor(rec, txIndex, vault.oncology.treatments, r.story) : { story: r.story, cited: true };
+  const draft = txIndex >= 0 ? draftFor(rec, txIndex, seed.oncology.treatments, r.story_source === "record" ? r.story : undefined) : { story: r.story, cited: true };
   const name = rec.patient.nickname;
   const isOpen = (o: ReviewOption) => opened[o.id] ?? !!o.chosen;
   const toggle = (o: ReviewOption) => setOpened((m) => ({ ...m, [o.id]: !isOpen(o) }));
@@ -914,6 +916,18 @@ export function ReviewPage() {
               </ol>
             </div>
           ))}
+          {r.excluded.length > 0 && (
+            <div className="mt-3 rounded-lg border border-line p-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+              <div className="font-semibold text-slate-700 dark:text-slate-300">FDA-approved drugs not listed above</div>
+              <ul className="mt-1 space-y-0.5">
+                {r.excluded.map((x) => (
+                  <li key={x.drug}>
+                    {x.name}: {x.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="mt-3 flex items-start gap-2 rounded-lg bg-soft p-3 text-sm text-slate-700 dark:bg-slate-900 dark:text-slate-300">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
             {r.limitation}
@@ -1041,13 +1055,19 @@ export function ReviewPage() {
         </Link>
 
         <h2 className="mt-6 mb-2 text-base font-semibold">Questions for your care team</h2>
-        <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed">
-          {r.questions.map((q, i) => (
-            <li key={i}>
-              <TemplateText t={q} />
-            </li>
-          ))}
-        </ol>
+        {r.questions.length ? (
+          <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed">
+            {r.questions.map((q, i) => (
+              <li key={i}>
+                <TemplateText t={q} />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-sm text-slate-500">
+            No questions were generated: the record has no missing detail with cited evidence, and the chosen option's entry rules and label conditions are met or not collected.
+          </p>
+        )}
         <References />
       </Main>
     </CitationScope>

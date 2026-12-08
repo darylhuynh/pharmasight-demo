@@ -483,10 +483,12 @@ export function PatientPage() {
   const [params, setParams] = useSearchParams();
   const { get } = usePatients();
   const { app } = useData();
-  const reviews = useLoaded("reviews");
-  const vault = useLoaded("vault");
+  const allReviews = useLoaded("reviews");
+  const seeds = useLoaded("vault");
   const prefs = usePrefs();
   const rec = id ? get(id) : undefined;
+  const reviews = rec ? allReviews[rec.id] : undefined;
+  const seed = rec ? seeds.find((s) => s.id === rec.id) : undefined;
   useEffect(() => {
     if (rec) prefs.logVaultRead(`Opened ${rec.patient.nickname}'s record`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -583,7 +585,7 @@ export function PatientPage() {
             <div>
               {dps.map((d) => {
                 const t = rec.oncology.treatments.find((x) => x.decision_point === d.id);
-                const review = rec.hasReviews ? reviews.decision_points.find((r) => r.id === d.id) : undefined;
+                const review = rec.hasReviews ? reviews?.decision_points.find((r) => r.id === d.id) : undefined;
                 return (
                   <PostCard
                     key={d.id}
@@ -627,7 +629,7 @@ export function PatientPage() {
                     {t ? (
                       (() => {
                         const i = rec.oncology.treatments.indexOf(t);
-                        const d = draftFor(rec, i, rec.hasReviews ? vault.oncology.treatments : [], review?.story);
+                        const d = draftFor(rec, i, rec.hasReviews ? seed?.oncology.treatments ?? [] : [], review?.story);
                         return <DecisionSummary rec={rec} index={i} draft={d.story} cited={d.cited} compact />;
                       })()
                     ) : (
@@ -724,7 +726,7 @@ function Section({ id, title, children, sub }: { id: string; title: string; chil
 
 export function EditPatientPage() {
   const { id } = useParams();
-  const { get, save, remove, restoreMom } = usePatients();
+  const { get, save, remove, restore, isSeed } = usePatients();
   const nav = useNavigate();
   const toast = useToast();
   const rec = id ? get(id) : undefined;
@@ -815,13 +817,13 @@ export function EditPatientPage() {
           <TreatmentEditor value={draft.oncology.treatments} onChange={(t) => setDraft({ ...draft, oncology: { ...draft.oncology, treatments: t } })} />
         </Section>
 
-        <Section id="remove" title={rec.id === "mom" ? "Reset" : "Remove patient"}>
-          {rec.id === "mom" ? (
+        <Section id="remove" title={isSeed(rec.id) ? "Reset" : "Remove patient"}>
+          {isSeed(rec.id) ? (
             <button
               onClick={() => {
-                restoreMom();
-                toast("Mom's demo record restored");
-                nav("/patients/mom");
+                restore(rec.id);
+                toast(`${rec.patient.nickname}'s demo record restored`);
+                nav(`/patients/${rec.id}`);
               }}
               className="btn-outline"
             >

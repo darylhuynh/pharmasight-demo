@@ -10,6 +10,8 @@ export interface PatientRecord extends Vault {
 }
 
 const KEY = "pharmasight-poc-patients-v3";
+// Seed records already offered to this browser, so a seed the user removed is not added back.
+const SEEDED_KEY = "pharmasight-poc-seeded-v1";
 export const PATIENT_LIMIT = 5;
 
 type Group = { section: "core" | "oncology"; group: string; label: string };
@@ -114,17 +116,20 @@ interface Store {
   add: (rec: PatientRecord) => void;
   remove: (id: string) => void;
   restoreMom: () => void;
+  restore: (id: string) => void;
+  isSeed: (id: string) => boolean;
   reset: () => void;
 }
 
 const Ctx = createContext<Store | null>(null);
 
-// Patients saved in this browser load at once. A first visit seeds Mom from the vault file, which is downloaded only when
-// a page that uses patients asks for it (usePatients), so the home page never fetches the vault.
+// Patients saved in this browser load at once. A first visit seeds the demo records (Mom, and any synthetic test records)
+// from the vault file, which is downloaded only when a page that uses patients asks for it (usePatients), so the home page
+// never fetches the vault. Seeds added to the vault later are offered once to browsers that already have patients.
 export function PatientsProvider({ children }: { children: ReactNode }) {
   const [wantVault, setWantVault] = useState(false);
   const seed = useLazyData("vault", wantVault);
-  const mom = useMemo<PatientRecord | null>(() => (seed ? { ...structuredClone(seed), id: "mom", hasReviews: true } : null), [seed]);
+  const seeds = useMemo<PatientRecord[] | null>(() => (seed ? seed.map((s) => structuredClone(s) as PatientRecord) : null), [seed]);
   const [patients, setPatients] = useState<PatientRecord[] | null>(() => {
     try {
       const s = localStorage.getItem(KEY);
@@ -135,8 +140,26 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
     return null;
   });
   useEffect(() => {
-    if (patients === null && mom) setPatients([mom]);
-  }, [patients, mom]);
+    if (!seeds) return;
+    let seen: string[] = [];
+    try {
+      seen = JSON.parse(localStorage.getItem(SEEDED_KEY) ?? "[]");
+    } catch {
+      /* storage unavailable */
+    }
+    if (patients === null) setPatients(seeds);
+    else {
+      const add = seeds.filter((s) => !seen.includes(s.id) && !patients.some((p) => p.id === s.id));
+      if (add.length) setPatients([...patients, ...add]);
+    }
+    try {
+      localStorage.setItem(SEEDED_KEY, JSON.stringify(Array.from(new Set([...seen, ...seeds.map((s) => s.id)]))));
+    } catch {
+      /* storage unavailable */
+    }
+    // Runs once per seed load; later edits to patients must not re-add seeds.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seeds]);
   useEffect(() => {
     if (patients === null) return;
     try {
@@ -146,9 +169,9 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
     }
   }, [patients]);
   const need = useCallback(() => setWantVault(true), []);
-  const base = useCallback(() => (mom ? [mom] : []), [mom]);
+  const base = useCallback(() => seeds ?? [], [seeds]);
 
-  const list = useMemo(() => patients ?? (mom ? [mom] : []), [patients, mom]);
+  const list = useMemo(() => patients ?? seeds ?? [], [patients, seeds]);
   const get = useCallback((id: string) => list.find((p) => p.id === id), [list]);
   const save = useCallback((rec: PatientRecord, detail = "Details updated") => {
     const now = new Date().toISOString();
@@ -157,11 +180,16 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
   }, [base]);
   const add = useCallback((rec: PatientRecord) => setPatients((ps) => [...(ps ?? base()), rec]), [base]);
   const remove = useCallback((id: string) => setPatients((ps) => (ps ?? base()).filter((p) => p.id !== id)), [base]);
-  const restoreMom = useCallback(() => mom && setPatients((ps) => (ps ?? base()).map((p) => (p.id === "mom" ? mom : p))), [mom, base]);
-  const reset = useCallback(() => mom && setPatients([mom]), [mom]);
+  const restore = useCallback((id: string) => {
+    const s = seeds?.find((x) => x.id === id);
+    if (s) setPatients((ps) => (ps ?? base()).map((p) => (p.id === id ? structuredClone(s) : p)));
+  }, [seeds, base]);
+  const restoreMom = useCallback(() => restore("mom"), [restore]);
+  const isSeed = useCallback((id: string) => !!seeds?.some((s) => s.id === id), [seeds]);
+  const reset = useCallback(() => seeds && setPatients(seeds.map((s) => structuredClone(s))), [seeds]);
 
   return (
-    <Ctx.Provider value={{ patients: list, ready: patients !== null || !!mom, need, get, save, add, remove, restoreMom, reset }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ patients: list, ready: patients !== null || !!seeds, need, get, save, add, remove, restoreMom, restore, isSeed, reset }}>{children}</Ctx.Provider>
   );
 }
 

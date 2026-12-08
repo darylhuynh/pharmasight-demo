@@ -394,10 +394,10 @@ export interface Treatment {
 
 export interface Vault {
   tenant: { id: string; type: string; owner_display: string; isolation: string; key_ref: string; consent: { recorded_at: string; policy_version: string; statement: string }; virtual_patient_limit: number };
-  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; status: string; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
+  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
   core: Record<string, VaultField[]>;
   oncology: { diagnosis: VaultField[]; biomarkers: VaultField[]; metastatic_sites: VaultField[]; treatments: Treatment[]; adverse_events: VaultField[]; care_context: VaultField[] };
-  decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet: string; chosen_drug: string; facets: string[] }[];
+  decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet: string; chosen_drug: string; facets: string[]; story?: Review["story"] }[];
   audit_log: { at: string; actor: string; action: string; detail: string }[];
 }
 
@@ -549,7 +549,9 @@ export interface Review {
   line_facet: string;
   chosen_drug: string;
   goals: { id: string; label: string; measure: string | null }[];
-  excluded: { drug: string; reason: string }[];
+  excluded: { drug: string; name: string; reason: string; approvals: string[] }[];
+  line_key: string;
+  story_source: string;
   options: ReviewOption[];
   bullets: string[];
   known_today: { claim: string; why: string; available_from: string }[];
@@ -589,11 +591,21 @@ export interface AppData {
     repo: string;
     last_decision: { patient: string; id: string; title: string; drug: string; date_label: string; href: string };
   };
-  vault: Vault;
-  reviews: { patient: string; generated_at: string; generator: string; decision_points: Review[] };
+  // Seed records (the reference case and synthetic test records) and the reviews generated for each, keyed by record id.
+  vault: SeedPatient[];
+  reviews: Record<string, ReviewSet>;
 }
 
 // Files only some pages need; they load when such a page opens (lib/data.tsx).
+export type SeedPatient = Vault & { id: string; hasReviews: boolean };
+export interface ReviewSet {
+  patient: string;
+  record: string;
+  generated_at: string;
+  generator: string;
+  decision_points: Review[];
+}
+
 export type LazyKey = "sources" | "ingestion" | "conflicts" | "vault" | "reviews";
 export type CoreData = Omit<AppData, LazyKey>;
 
