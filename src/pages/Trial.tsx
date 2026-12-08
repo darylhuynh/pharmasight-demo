@@ -148,7 +148,7 @@ export function TrialPage() {
   const tab = (params.get("tab") as TabId) || "overview";
   const setTab = (v: TabId) => setParams((p) => { p.set("tab", v); return p; });
   const elig = claimList.filter((c) => c.kind === "eligibility" && c.trial === t.id);
-  const facts = t.claims.map((c) => claims[c]).filter((c) => c && c.kind !== "eligibility");
+  const facts = t.claims.map((c) => claims[c]).filter((c) => c && c.kind !== "eligibility" && c.kind !== "ctgov_eligibility");
   const statusTone = t.status === "RECRUITING" ? "emerald" : "slate";
 
   return (

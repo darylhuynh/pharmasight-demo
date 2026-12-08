@@ -10,7 +10,7 @@ import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, References } from "../components/evidence";
 import { DecisionSummary, draftFor } from "../components/DecisionSummary";
-import { lookbackFor } from "../lib/lookback";
+import { notRecordedCount, recordChecks } from "../lib/recordChecks";
 import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -573,7 +573,7 @@ export function PatientPage() {
             {memorial && (
               <div className="flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
                 <Flower2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>In memory. Each review explains what happened and looks back at how strong the evidence was for every option. It grades the evidence, not the people who decided.</span>
+                <span>In memory. Each review explains what happened and shows what the published evidence said about every option at the time, and how strong it was.</span>
               </div>
             )}
             <h2 className="px-3 text-base font-semibold">Decision points</h2>
@@ -602,8 +602,8 @@ export function PatientPage() {
                     flairs={
                       review ? (
                         (() => {
-                          const lb = lookbackFor(rec, review);
-                          return <Badge tone={lb.verdict.tone === "good" ? "emerald" : lb.verdict.tone === "warn" ? "amber" : "slate"}>Looking back: {lb.verdict.label.toLowerCase()}</Badge>;
+                          const n = notRecordedCount(recordChecks(rec, review));
+                          return <Badge>Review ready{n ? ` · ${n} detail${n > 1 ? "s" : ""} not recorded` : ""}</Badge>;
                         })()
                       ) : t && !t.stop ? (
                         <Badge tone="emerald">Ongoing</Badge>

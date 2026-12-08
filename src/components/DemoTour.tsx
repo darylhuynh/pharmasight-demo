@@ -14,7 +14,7 @@ const STEPS: { route: string; title: string; body: string }[] = [
   { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages were enrolled, compared with Mom." },
   { route: "/drug/trastuzumab-deruxtecan?tab=safety", title: "Side effects", body: "The boxed warning and the full side-effect table from the FDA label." },
   { route: "/patients/mom/edit", title: "Set up a virtual patient", body: "Enter or change Mom's details. Only a nickname, birth year, and month-and-year dates are stored." },
-  { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "What happened, why it stopped, and a look back at whether other options, including comfort care, had better support." },
+  { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "What happened, why it stopped, and what the published evidence said about every option at the time, including comfort care." },
   { route: "/community?view=browse", title: "Communities", body: "Join the communities that fit, then read and reply to posts. Facts in posts link to the same cited evidence." },
 ];
 

@@ -90,6 +90,21 @@ export interface Facets {
   goal?: string;
   reasons?: Record<string, string>;
   claims?: Record<string, string>;
+  sex?: SexFacet;
+  age?: AgeFacet;
+}
+
+// Population facets read from claims by the pipeline (design 5.4). Reasons are generated from cited data.
+export interface SexFacet {
+  results?: { claim: string; reason: string };
+  trials?: { trial: string; eligible: "ALL" | "FEMALE" | "MALE"; claim: string; reason: string }[];
+}
+
+export interface AgeFacet {
+  // lo inclusive, hi exclusive, as stated by the claim ("under 65", "65 or older").
+  subgroups?: { claim: string; bands: { label: string; lo: number | null; hi: number | null }[]; reason: string }[];
+  // Registered eligibility limits in years, both inclusive.
+  trials?: { trial: string; min: number | null; max: number | null; claim: string; reason: string }[];
 }
 
 export interface Approval {
@@ -396,29 +411,35 @@ export interface ReviewOption {
   eligibility?: { claim: string; criterion: string; list: string; result: string; why: string }[];
   availability?: string;
   cells: Record<string, ReviewCell>;
+  panel: EvidencePanel;
 }
 
-export interface LookbackCheck {
-  kind: "evidence" | "field" | "eligibility";
+export type PopulationMatch = "matches" | "outside" | "not-criterion" | "not-recorded";
+
+export interface RecordCheck {
+  kind: "field" | "eligibility";
   label: string;
-  weight: number;
-  effect?: string;
-  text?: string;
+  evidence: string;
   keys?: string[];
-  missing?: string;
-  rules?: { pattern: string; effect: string; text: string }[];
+  rules?: { pattern: string; match: PopulationMatch }[];
   claim?: string;
-  results?: Record<string, { effect: string; text: string }>;
+  results?: Record<string, PopulationMatch>;
 }
+
+export interface EvidencePanel {
+  fda: { status: string; rank: number; text: string | null; detail: string | null; claims: string[] };
+  strength: { level: string | null; rank: number; text?: string; claim?: string; trial?: string | null; patients?: number | null; patients_source?: { claim?: string; trial?: string } | null };
+  head_to_head: { items: { with: string; claim: string; text: string }[]; text: string | null };
+  guideline: string;
+  latest: { date: string | null; claim: string | null; text: string | null; none: string | null };
+  fit: { eligibility: { claim: string; criterion: string; list: string; result: string; why: string }[]; none: string | null };
+}
+
 
 export interface Review {
   story: { plan: string; happened: string; stopped: string; next: string };
-  assessment: {
-    labels: { good: string; neutral: string; warn: string };
-    checks: LookbackCheck[];
-    options: { name: string; verdict: string; tone: "good" | "warn" | "neutral"; reason: string }[];
-    caveat: string;
-  };
+  record_checks: RecordCheck[];
+  limitation: string;
   id: string;
   title: string;
   summary: string;

@@ -258,7 +258,10 @@ export function MatchReasons({ m }: { m: MatchResult }) {
           <li key={b.facet} className="flex gap-2">
             <span className={cx("w-9 shrink-0 text-right font-semibold tabular-nums", b.excluded ? "text-rose-600" : v >= 85 ? "text-emerald-600" : v >= 60 ? "text-slate-700 dark:text-slate-300" : "text-amber-600")}>{v}%</span>
             <span className="w-24 shrink-0 text-slate-500">{FACET_LABEL[b.facet]}</span>
-            <span className="text-slate-600 dark:text-slate-400">{b.reason ?? (v === 100 ? "Exact match" : b.tier)}</span>
+            <span className="text-slate-600 dark:text-slate-400">
+              {b.reason ?? (v === 100 ? "Exact match" : b.tier)}
+              {b.claim && <Cite id={b.claim} />}
+            </span>
           </li>
         );
       })}

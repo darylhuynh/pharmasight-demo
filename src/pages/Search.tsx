@@ -176,7 +176,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       {d.statement && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{d.statement}”</span>}
       {capped && (
         <div className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-300">
-          Not a match: {r.m.excludedReasons.join("; ")}
+          Not eligible: {r.m.excludedReasons.join("; ")}
           {r.m.breakdown.filter((b) => b.excluded && b.claim).map((b) => <Cite key={b.claim} id={b.claim!} />)}
         </div>
       )}

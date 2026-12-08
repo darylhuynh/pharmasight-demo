@@ -1,4 +1,4 @@
-import type { Facets, LineKey, SearchDoc, Tier } from "./types";
+import type { AgeFacet, Facets, LineKey, SearchDoc, SexFacet, Tier } from "./types";
 
 // Design Section 5.4. Deterministic and explainable; in production this runs server-side (SEC-04).
 export interface QueryFacets {
@@ -60,6 +60,33 @@ function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: b
 
 function hierarchy(score: number, tier: string, reason?: string): Omit<FacetScore, "facet"> {
   return { score, tier, reason };
+}
+
+const NOT_STATED: Omit<FacetScore, "facet"> = { score: TIER_SCORE["not-stated"], tier: "not stated", reason: "Not stated in this content" };
+const tiered = (t: Tier, reason: string, claim: string) => ({ score: TIER_SCORE[t], tier: t.replace("-", " "), reason, claim, excluded: t === "excluded" });
+
+function scoreSex(sex: "female" | "male", f: SexFacet | undefined): Omit<FacetScore, "facet"> {
+  const trials = f?.trials ?? [];
+  const open = trials.filter((t) => t.eligible === "ALL" || t.eligible === sex.toUpperCase());
+  if (trials.length && !open.length) return tiered("excluded", trials[0].reason, trials[0].claim);
+  if (f?.results) return tiered("specific", f.results.reason, f.results.claim);
+  // A single-sex trial of the queried sex reports results only for that group.
+  const only = open.find((t) => t.eligible !== "ALL");
+  if (only) return tiered("specific", only.reason, only.claim);
+  if (open.length) return tiered("included", open[0].reason, open[0].claim);
+  return NOT_STATED;
+}
+
+function scoreAge(age: number, f: AgeFacet | undefined): Omit<FacetScore, "facet"> {
+  const trials = f?.trials ?? [];
+  const open = trials.filter((t) => (t.min === null || age >= t.min) && (t.max === null || age <= t.max));
+  if (trials.length && !open.length) return tiered("excluded", trials[0].reason, trials[0].claim);
+  const groups = f?.subgroups ?? [];
+  const covers = groups.find((g) => g.bands.some((b) => (b.lo === null || age >= b.lo) && (b.hi === null || age < b.hi)));
+  const group = covers ?? groups.find((g) => !g.bands.length) ?? groups[0];
+  if (group) return tiered("specific", group.reason, group.claim);
+  if (open.length) return tiered("included", open[0].reason, open[0].claim);
+  return NOT_STATED;
 }
 
 function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: SearchDoc): Omit<FacetScore, "facet"> | null {
@@ -130,11 +157,9 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
       return { ...r, reason, claim: claims.line };
     }
     case "sex":
-      if (!f) return hierarchy(0.6, "not stated");
-      return { score: TIER_SCORE.included, tier: "included", reason: "Enrolled women and men; results not reported separately by sex" };
+      return scoreSex(q.sex!, f?.sex);
     case "age":
-      if (!f) return hierarchy(0.6, "not stated");
-      return { score: TIER_SCORE.included, tier: "included", reason: "Adults enrolled with no upper age limit" };
+      return scoreAge(q.age!, f?.age);
     case "ancestry": {
       if (!f) return hierarchy(0.6, "not stated");
       if (f.ancestry === "specific") return { score: 1, tier: "specific", reason: reasons.ancestry ?? "Results reported for Asian patients" };
