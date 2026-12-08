@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Plus, Search, Settings, Sun, Type, Users, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
-import { usePrefs } from "../lib/prefs";
-import { usePatients } from "../lib/patients";
+import { savedSearchHref, usePrefs } from "../lib/prefs";
 import { cx, Popover } from "./ui";
 import { DemoTour } from "./DemoTour";
 
@@ -58,6 +57,9 @@ function UserMenu() {
       <span className="block font-semibold">{app.user.display_name}</span>
       <span className="block text-xs text-slate-500">{app.user.role}</span>
       <span className="mt-2 flex flex-col text-sm">
+        <Link to="/patients" className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <Lock className="h-4 w-4" /> My patients
+        </Link>
         <Link to="/settings" className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
           <Settings className="h-4 w-4" /> Settings
         </Link>
@@ -115,9 +117,7 @@ function useSavedItems(): { id: string; label: string; to?: string; href?: strin
 }
 
 function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { app } = useData();
   const prefs = usePrefs();
-  const { patients } = usePatients();
   const saved = useSavedItems();
   return (
     <nav aria-label="Main" className="flex h-full flex-col overflow-y-auto px-3 py-3 scrollbar-thin" onClick={onNavigate}>
@@ -132,23 +132,14 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
           Community
         </NavItem>
       </div>
-      <Section title="My patients">
-        {patients.map((pt) => (
-          <NavItem key={pt.id} to={`/patients/${pt.id}`} icon={Lock}>
-            {pt.patient.nickname}
-          </NavItem>
-        ))}
-        <NavItem to="/patients/new" icon={Plus}>
-          Add a patient
-        </NavItem>
-      </Section>
       <Section title="Saved">
-        {app.user.saved_hierarchies.map((s) => (
-          <Link key={s.id} to={`/search?q=${encodeURIComponent(s.query)}`} title="Saved topic" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
+        {prefs.savedSearches.map((s) => (
+          <Link key={s.id} to={savedSearchHref(s)} title="Saved search" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">
             <Bookmark className="h-5 w-5 shrink-0 stroke-[1.6]" />
-            <span className="truncate">{s.name}</span>
+            <span className="truncate">{s.label}</span>
           </Link>
         ))}
+        {!prefs.savedSearches.length && !saved.length && <p className="px-4 py-1 text-xs leading-relaxed text-slate-500">Nothing saved yet. Use Save on a search or a page to keep it here.</p>}
         {saved.map((s) =>
           s.to ? (
             <Link key={s.id} to={s.to} title="Saved item" className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-slate-700 hover:bg-soft dark:text-slate-300 dark:hover:bg-slate-900">

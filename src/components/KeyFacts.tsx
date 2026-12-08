@@ -1,9 +1,10 @@
-import { Activity, CircleDollarSign, Clock, OctagonX, Pill, Shuffle, Stethoscope, TriangleAlert } from "lucide-react";
+import { Activity, CircleDollarSign, Clock, OctagonX, Pill, Shuffle, Stethoscope, TriangleAlert, Users } from "lucide-react";
 import type { Drug, KeyFact } from "../lib/types";
 import { TemplateText } from "./evidence";
 
 export const KEY_FACT_LABEL: Record<KeyFact, string> = {
   efficacy: "How well it works",
+  subgroups: "By race and sex",
   side_effects: "Side effects",
   dosage: "Dose",
   interactions: "Interactions",
@@ -15,6 +16,7 @@ export const KEY_FACT_LABEL: Record<KeyFact, string> = {
 
 const ICON: Record<KeyFact, typeof Activity> = {
   efficacy: Activity,
+  subgroups: Users,
   side_effects: TriangleAlert,
   dosage: Pill,
   interactions: Shuffle,

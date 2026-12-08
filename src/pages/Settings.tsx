@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Download, Trash2 } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs, type Vocabulary } from "../lib/prefs";
+import { usePatients } from "../lib/patients";
 import { dayLabel } from "../lib/claims";
 import { VOCAB_LABEL } from "../lib/vocab";
 import { Main, TabBar } from "../components/Shell";
@@ -34,6 +35,7 @@ export function SettingsPage() {
   const { app } = useData();
   const p = usePrefs();
   const toast = useToast();
+  const { patients } = usePatients();
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as TabId) || "profile";
   const u = app.user;
@@ -78,10 +80,15 @@ export function SettingsPage() {
             <Row title="I am a" sub="Clinician and student roles are verified before they can be used.">
               <span className="text-sm">{u.role}</span>
             </Row>
-            <Row title="People I care for" sub="Private profiles used for matching and reviews.">
-              <Link to="/patients" className="btn-outline">
-                Manage patients
-              </Link>
+            <Row title="My patients" sub={patients.length ? patients.map((p) => p.patient.nickname).join(", ") : "Private profiles used for matching and reviews."}>
+              <span className="flex gap-2">
+                <Link to="/patients/new" className="btn-ghost">
+                  Add
+                </Link>
+                <Link to="/patients" className="btn-outline">
+                  Manage patients
+                </Link>
+              </span>
             </Row>
           </>
         )}

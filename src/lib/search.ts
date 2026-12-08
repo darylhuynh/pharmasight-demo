@@ -1,4 +1,4 @@
-import { FACET_LABEL, match, RELAX_ORDER, type FacetKey, type MatchResult, type QueryFacets } from "./match";
+import { FACET_LABEL, match, RELAX_ORDER, type Confidence, type FacetKey, type MatchResult, type QueryFacets } from "./match";
 import type { SearchDoc } from "./types";
 
 export interface Result {
@@ -25,11 +25,11 @@ function facetCount(q: QueryFacets): number {
   return Object.values(q).filter((v) => v !== undefined && v !== false).length;
 }
 
-export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string): SearchOutcome {
+export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string, confidence: Confidence = {}): SearchOutcome {
   const words = rawText.toLowerCase().split(/[^a-z0-9+-]+/).filter((w) => w.length > 2);
   const n = facetCount(q);
   const score = (skip: Set<FacetKey>) =>
-    index.map((doc) => ({ doc, m: match(q, doc, skip), keyword: keywordScore(doc, words) }));
+    index.map((doc) => ({ doc, m: match(q, doc, skip, confidence), keyword: keywordScore(doc, words) }));
 
   let skip = new Set<FacetKey>();
   let scored = score(skip);

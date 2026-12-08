@@ -153,7 +153,10 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
   }
 }
 
-export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new Set()): MatchResult {
+// confidence scales a facet's weight, for example 0.5 for a profile detail that was inferred rather than recorded.
+export type Confidence = Partial<Record<FacetKey, number>>;
+
+export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new Set(), confidence: Confidence = {}): MatchResult {
   const breakdown: FacetScore[] = [];
   let num = 0;
   let den = 0;
@@ -162,8 +165,9 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
     const s = scoreFacet(key, q, doc.facets, doc);
     if (!s) continue;
     breakdown.push({ facet: key, ...s });
-    num += WEIGHTS[key] * s.score;
-    den += WEIGHTS[key];
+    const w = WEIGHTS[key] * (confidence[key] ?? 1);
+    num += w * s.score;
+    den += w;
   }
   if (den === 0) return { pct: 0, capped: false, breakdown, excludedReasons: [] };
   // A different disease (L2) is not a "closest match"; L1 and L2 are never relaxed.

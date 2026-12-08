@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Sparkles, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
-import { decisionPoints, searchFacets, usePatients } from "../lib/patients";
+import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, interpret, promptsFor, type Chip } from "../lib/interpret";
-import { FACET_LABEL, type FacetKey, type QueryFacets } from "../lib/match";
+import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, type Result } from "../lib/search";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
@@ -235,7 +235,7 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
 }
 
 function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void }) {
-  const { drugs, trials, publications, app } = useData();
+  const { drugs, trials, publications, app, classAlk } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
   const ok = results.filter((r) => !r.m.excludedReasons.length);
@@ -316,6 +316,14 @@ function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryF
                 )}
               </div>
             </div>
+            {(drug.id === "alectinib" || drug.id === "lorlatinib") && (
+              <div className="mt-2 rounded-xl border border-ai-200 bg-ai-50/40 px-3 py-2 text-sm dark:border-ai-700/50 dark:bg-ai-700/10">
+                <span className="font-semibold">{classAlk.fit_scenario.title}</span> <TemplateText t={classAlk.fit_scenario.subgroup} citeOnce />{" "}
+                <Link to="/compare/alk-inhibitors" className="whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  See the comparison →
+                </Link>
+              </div>
+            )}
             {capped && (
               <p className="mt-2 text-xs text-slate-500">
                 {capped.doc.title} ranks lower: {capped.m.breakdown.find((b) => b.excluded && b.claim)!.reason?.toLowerCase()}
@@ -404,17 +412,36 @@ export function SearchPage() {
   const data = useData();
   const prefs = usePrefs();
   const { get, patients } = usePatients();
+  const toast = useToast();
   const q = params.get("q") ?? "";
   const pid = params.get("patient");
   const rec = pid ? get(pid) : undefined;
   const dps = useMemo(() => (rec ? decisionPoints(rec) : []), [rec]);
   const dp = params.get("dp") ?? dps[dps.length - 1]?.id ?? "DP1";
 
+  const override = params.get("add") ?? "";
+  const [overrideDraft, setOverrideDraft] = useState(override);
+  useEffect(() => setOverrideDraft(override), [override]);
+
   const base = useMemo(() => (rec ? null : interpret(q)), [q, rec]);
+  const profile = useMemo(() => (rec ? profileSearch(rec, dp) : null), [rec, dp]);
+  // The user's own words win over the profile; only details they actually typed are applied.
+  const overrideFacets = useMemo<QueryFacets>(() => {
+    if (!override) return {};
+    const f = { ...interpret(override).facets };
+    delete f.area;
+    return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as QueryFacets;
+  }, [override]);
+  const source = useMemo<Partial<Record<FacetKey, FacetSource>>>(() => {
+    const out = { ...(profile?.source ?? {}) };
+    for (const k of Object.keys(overrideFacets) as FacetKey[]) out[k] = "you";
+    return out;
+  }, [profile, overrideFacets]);
+  const confidence = useMemo<Confidence>(() => Object.fromEntries(Object.entries(source).filter(([, v]) => v === "inferred").map(([k]) => [k, 0.5])), [source]);
   const initial = useMemo<QueryFacets>(() => {
-    if (rec) return searchFacets(rec, dp);
+    if (profile) return { ...profile.facets, ...overrideFacets };
     return base!.facets;
-  }, [rec, dp, base]);
+  }, [profile, overrideFacets, base]);
   const [facets, setFacets] = useState<QueryFacets>(initial);
   const [edited, setEdited] = useState(false);
   const [tab, setTab] = useState("all");
@@ -436,7 +463,15 @@ export function SearchPage() {
 
   const chips: Chip[] = useMemo(() => (!edited && base ? base.chips : chipsFromFacets(facets)), [edited, base, facets]);
   const prompts = useMemo(() => (edited || !base ? promptsFor(facets) : base.prompts), [edited, base, facets]);
-  const outcome = useMemo(() => runSearch(data.index, facets, rec ? "" : q), [data.index, facets, q, rec]);
+  const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : q, confidence), [data.index, facets, q, rec, override, confidence]);
+  const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;
+  const saveSpec = rec ? { q: override, patient: rec.id, dp, label: `${rec.patient.nickname} · ${dpTitle}${override ? ` + ${override}` : ""}` } : { q, label: q };
+  const isSaved = prefs.savedSearches.some((x) => x.q === saveSpec.q && x.patient === (rec?.id ?? undefined) && x.dp === (rec ? dp : undefined));
+  const applyOverride = (e: FormEvent) => {
+    e.preventDefault();
+    if (!rec) return;
+    nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}`);
+  };
   const list = useMemo(() => {
     const types = TABS.find((t) => t.id === tab)!.types;
     let rs = types.length ? outcome.results.filter((r) => types.includes(r.doc.type)) : outcome.results;
@@ -514,6 +549,15 @@ export function SearchPage() {
             )}
           </h1>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                prefs.toggleSavedSearch(saveSpec);
+                toast(isSaved ? "Removed from saved searches" : "Search saved. It now shapes your For you feed.");
+              }}
+              className={cx("action", isSaved && "!bg-slate-200 dark:!bg-slate-700")}
+            >
+              {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />} {isSaved ? "Saved" : "Save search"}
+            </button>
             {patients.length > 0 && (
               <select value={rec?.id ?? ""} onChange={(e) => nav(e.target.value ? `/search?patient=${e.target.value}` : `/search?q=${encodeURIComponent(q || "ALK-positive NSCLC")}`)} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Search for">
                 <option value="">General search</option>
@@ -540,11 +584,28 @@ export function SearchPage() {
             );
           })}
         </div>
+        {rec && (
+          <form onSubmit={applyOverride} className="mx-3 mt-3 rounded-xl bg-soft p-3 dark:bg-slate-900">
+            <label htmlFor="override" className="text-xs text-slate-600 dark:text-slate-400">
+              Built from {rec.patient.nickname}'s profile. Recorded details count fully; inferred ones count for less. Add or change details below; your words take priority.
+            </label>
+            <div className="mt-1.5 flex gap-2">
+              <input id="override" value={overrideDraft} onChange={(e) => setOverrideDraft(e.target.value)} placeholder="For example: HER2 mutation, no brain metastases, trials only" className="min-w-0 flex-1 rounded-full border border-line bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900" />
+              <button className="btn-primary">Update</button>
+              {override && (
+                <button type="button" onClick={() => nav(`/search?patient=${rec.id}&dp=${dp}`)} className="btn-ghost">
+                  Reset
+                </button>
+              )}
+            </div>
+          </form>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
-          <span className="text-xs text-slate-500">We understood:</span>
+          <span className="text-xs text-slate-500">{rec ? "Searching with:" : "We understood:"}</span>
           {chips.filter((c) => facets[c.facet] !== undefined).map((c) => (
-            <span key={c.facet + c.label} title={c.detail ?? FACET_LABEL[c.facet]} className="chip border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200">
+            <span key={c.facet + c.label} title={c.detail ?? FACET_LABEL[c.facet]} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
               {c.label}
+              {rec && source[c.facet] && <span className="text-[10px] font-semibold uppercase opacity-70">{source[c.facet] === "you" ? "you added" : source[c.facet] === "inferred" ? "inferred, counts less" : "recorded"}</span>}
               <button onClick={() => remove(c.facet)} aria-label={`Remove ${c.label}`} className="rounded-full hover:bg-brand-100">
                 <X className="h-3 w-3" />
               </button>

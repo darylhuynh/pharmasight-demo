@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, BookmarkCheck, GitCompare, TriangleAlert } from "lucide-react";
+import { Bookmark, BookmarkCheck, GitCompare, TriangleAlert, Users } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, fmtValue, pick } from "../lib/claims";
 import { Banner, COMPARE_ALK_ID, Main, SideCard } from "../components/Shell";
-import { Cite, References } from "../components/evidence";
+import { Cite, References, TemplateText } from "../components/evidence";
 import { Aid, Disclaimer, Notice, useToast } from "../components/ui";
 import { trialLabel } from "./Trial";
 
@@ -13,6 +13,7 @@ const NOTE_KEY = "pharmasight-poc-note-alk";
 
 export function ComparePage() {
   const { classAlk, claims, drugs, trials } = useData();
+  const fit = classAlk.fit_scenario;
   const prefs = usePrefs();
   const toast = useToast();
   const clinical = prefs.view === "clinical";
@@ -36,6 +37,7 @@ export function ComparePage() {
       );
     }
     if (spec === "none") return <span className="text-slate-500">None</span>;
+    if (spec === "not-reported") return <span className="text-xs text-slate-500">Checked: not reported in the sources collected</span>;
     if (spec.startsWith("trial:")) {
       const t = trials[spec.slice(6)];
       return (
@@ -94,6 +96,27 @@ export function ComparePage() {
         <Notice tone="amber" icon={<TriangleAlert className="h-4 w-4" />} title="Results come from different trials and are not directly comparable.">
           {classAlk.comparator_note} <Aid id="not-comparable" />
         </Notice>
+        <section className="mt-4 rounded-xl border border-ai-200 bg-ai-50/40 p-4 dark:border-ai-700/50 dark:bg-ai-700/10">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            <Users className="h-4 w-4 text-ai-600" /> {fit.title}
+          </h2>
+          <ol className="mt-2 space-y-2 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+            {[
+              ["Overall", fit.overall],
+              ["Asian patients", fit.subgroup],
+              ["For Mom", fit.fit],
+              ["By sex", fit.sex],
+            ].map(([k, t]) => (
+              <li key={k} className="grid gap-1 sm:grid-cols-[110px_1fr] sm:gap-3">
+                <span className="pt-0.5 text-xs font-semibold text-slate-500">{k}</span>
+                <span>
+                  <TemplateText t={t} citeOnce />
+                </span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-[11px] text-slate-500">Subgroup and cross-study comparisons are less certain than a head-to-head trial in the same group.</p>
+        </section>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[600px] text-left">
             <thead>

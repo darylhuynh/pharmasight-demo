@@ -196,7 +196,7 @@ export function ReviewPage() {
               ≈ {r.evidence_date_label} · {name} was {r.age_at_decision}
             </div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-              {r.title}: {r.summary.toLowerCase()}
+              {r.title}: {r.summary.charAt(0).toLowerCase() + r.summary.slice(1)}
             </h1>
           </div>
           <div className="flex gap-1">
@@ -208,7 +208,60 @@ export function ReviewPage() {
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft p-2.5 dark:bg-slate-900">
+        <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
+          <h2 className="text-base font-semibold">What happened</h2>
+          <dl className="mt-2 space-y-2 text-sm leading-relaxed">
+            {(
+              [
+                ["The plan", r.story.plan],
+                ["What happened", r.story.happened],
+                ["Why it stopped", r.story.stopped],
+                ["Next step", r.story.next],
+              ] as const
+            ).map(([k, t]) => (
+              <div key={k} className="grid gap-1 sm:grid-cols-[130px_1fr] sm:gap-3">
+                <dt className="pt-0.5 text-xs font-semibold text-slate-500">{k}</dt>
+                <dd className="text-slate-800 dark:text-slate-200">
+                  <TemplateText t={t} citeOnce />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section className={cx("mt-4 rounded-xl border p-4", r.assessment.tone === "warn" ? "border-amber-200 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-900/10" : r.assessment.tone === "good" ? "border-emerald-200 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-900/10" : "border-line dark:border-slate-800")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">Looking back: were there better options?</h2>
+            <Badge tone={r.assessment.tone === "good" ? "emerald" : r.assessment.tone === "warn" ? "amber" : "slate"}>{r.assessment.verdict}</Badge>
+          </div>
+          <p className="text-xs text-slate-500">Weighs results, quality of life, and {name}'s condition, using everything known today, including stopping cancer drugs.</p>
+          <div className="mt-2 space-y-2 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+            {r.assessment.summary.map((t, i) => (
+              <p key={i}>
+                <TemplateText t={t} citeOnce />
+              </p>
+            ))}
+          </div>
+          <ul className="mt-3 divide-y divide-line rounded-xl bg-white px-3 dark:divide-slate-800 dark:bg-slate-900">
+            {r.assessment.options.map((o) => (
+              <li key={o.name} className="py-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-white">{o.name}</span>
+                  <Badge tone={o.tone === "good" ? "emerald" : o.tone === "warn" ? "amber" : "slate"}>{o.verdict}</Badge>
+                </div>
+                <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+                  <TemplateText t={o.reason} citeOnce />
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs italic text-slate-600 dark:text-slate-400">
+            <TemplateText t={r.assessment.caveat} />
+          </p>
+        </section>
+
+        <h2 className="mt-6 text-base font-semibold">The evidence at the time</h2>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft p-2.5 dark:bg-slate-900">
           <span className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
             <CalendarClock className="h-4 w-4 text-ai-600" />
             {mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : "Later results are marked “later”."}

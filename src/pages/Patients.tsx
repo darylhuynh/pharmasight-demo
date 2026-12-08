@@ -4,11 +4,11 @@ import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, Rotat
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
-import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, treatmentStory, usePatients, valueOf, type PatientRecord } from "../lib/patients";
 import type { Treatment, VaultField } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
-import { Cite, References } from "../components/evidence";
+import { Cite, References, TemplateText } from "../components/evidence";
 import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -414,6 +414,19 @@ export function NewPatientPage() {
 
 /* ---------- patient page ---------- */
 
+export function DecisionStory({ story }: { story: { plan: string; happened: string; stopped: string; next: string } }) {
+  return (
+    <div className="space-y-1">
+      <p>
+        <TemplateText t={story.plan} /> <TemplateText t={story.happened} /> <TemplateText t={story.stopped} />
+      </p>
+      <p className="font-medium text-slate-900 dark:text-white">
+        <TemplateText t={story.next} />
+      </p>
+    </div>
+  );
+}
+
 type PTab = "overview" | "details" | "missing" | "privacy";
 
 function DetailList({ rec }: { rec: PatientRecord }) {
@@ -544,7 +557,7 @@ export function PatientPage() {
             {memorial && (
               <div className="flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
                 <Flower2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>In memory. Reviews explain what the evidence said at each decision. They never say what should have happened.</span>
+                <span>In memory. Each review explains what happened and looks back at how strong the evidence was for every option. It grades the evidence, not the people who decided.</span>
               </div>
             )}
             <h2 className="px-3 text-base font-semibold">Decision points</h2>
@@ -568,14 +581,13 @@ export function PatientPage() {
                         )}
                       </>
                     }
-                    title={t ? `Started ${t.display}` : "What are the options now?"}
+                    title={t ? `Plan: ${t.display}` : "What are the options now?"}
                     href={review ? `/patients/${rec.id}/review/${d.id}` : `/search?patient=${rec.id}&dp=${d.id}`}
                     flairs={
-                      t ? (
-                        <>
-                          {t.best_response && <Badge>{t.best_response}</Badge>}
-                          <Badge tone={t.stop_reason === "Progression" ? "amber" : "slate"}>{t.stop ? `Stopped ${monthLabel(t.stop)}: ${t.stop_reason.toLowerCase()}` : "Ongoing"}</Badge>
-                        </>
+                      review ? (
+                        <Badge tone={review.assessment.tone === "good" ? "emerald" : review.assessment.tone === "warn" ? "amber" : "slate"}>Looking back: {review.assessment.verdict.toLowerCase()}</Badge>
+                      ) : t && !t.stop ? (
+                        <Badge tone="emerald">Ongoing</Badge>
                       ) : undefined
                     }
                     actions={
@@ -590,7 +602,9 @@ export function PatientPage() {
                         </Link>
                       </>
                     }
-                  />
+                  >
+                    {t ? <DecisionStory story={review?.story ?? treatmentStory(rec, rec.oncology.treatments.indexOf(t))} /> : <p>Search with {rec.patient.nickname}'s details to see treatments and trials that fit now.</p>}
+                  </PostCard>
                 );
               })}
             </div>

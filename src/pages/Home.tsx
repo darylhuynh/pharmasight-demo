@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, Lock, Plus, Share2 } from "lucide-react";
+import { Bookmark, Share2, X } from "lucide-react";
 import { useData } from "../lib/data";
-import { usePrefs } from "../lib/prefs";
-import { usePatients } from "../lib/patients";
+import { savedSearchHref, usePrefs } from "../lib/prefs";
+import { searchFacets, usePatients } from "../lib/patients";
+import { chipsFromFacets } from "../lib/interpret";
 import { dayLabel } from "../lib/claims";
-import type { FeedItem } from "../lib/types";
+import { rankFeed, sortFeed, type FeedSort, type Ranked } from "../lib/feed";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Badge, Popover, useToast } from "../components/ui";
@@ -18,9 +19,17 @@ const KIND: Record<string, { label: string; avatar: string; tone: "sky" | "viole
   label_update: { label: "Label update", avatar: "FDA", tone: "brand" },
 };
 
-function FeedPost({ item }: { item: FeedItem }) {
+const SORTS: { id: FeedSort; label: string }[] = [
+  { id: "newest", label: "Newest" },
+  { id: "relevant", label: "Most relevant" },
+  { id: "oldest", label: "Oldest" },
+  { id: "source", label: "By source (FDA first)" },
+];
+
+function FeedPost({ row }: { row: Ranked }) {
   const toast = useToast();
   const prefs = usePrefs();
+  const item = row.item;
   const k = KIND[item.kind];
   const internal = item.kind === "trial_update" && item.internal ? `/trial/${item.id}` : item.drug && item.kind !== "approval" ? `/drug/${item.drug}` : null;
   const saved = prefs.saved.includes(item.id);
@@ -47,8 +56,8 @@ function FeedPost({ item }: { item: FeedItem }) {
       actions={
         <>
           <Popover trigger={(_, toggle) => <button onClick={toggle} className="action">Why am I seeing this?</button>}>
-            <span className="block">{item.why}.</span>
-            <span className="mt-1 block text-xs text-slate-500">Based on your saved topics. Mom's private details are never used for your feed.</span>
+            <span className="block">{row.reason ?? "New from the sources Pharmasight checks"}.</span>
+            <span className="mt-1 block text-xs text-slate-500">Your patients' private details are never used for your feed.</span>
           </Popover>
           <button onClick={() => { prefs.toggleSaved(item.id); toast(saved ? "Removed" : "Saved"); }} className="action">
             <Bookmark className="h-3.5 w-3.5" /> {saved ? "Saved" : "Save"}
@@ -71,10 +80,31 @@ function FeedPost({ item }: { item: FeedItem }) {
 }
 
 export function HomePage() {
-  const { feed, app } = useData();
-  const { patients } = usePatients();
+  const { feed } = useData();
+  const prefs = usePrefs();
+  const toast = useToast();
+  const { get } = usePatients();
   const [tab, setTab] = useState<"you" | "everywhere">("you");
-  const items = useMemo(() => (tab === "you" ? feed.items : feed.items.filter((i) => i.kind !== "trial_update")).slice(0, 15), [feed, tab]);
+  const [sort, setSort] = useState<FeedSort>("newest");
+
+  const saved = useMemo(
+    () =>
+      prefs.savedSearches.map((s) => {
+        const rec = s.patient ? get(s.patient) : undefined;
+        const profile = rec ? chipsFromFacets(searchFacets(rec, s.dp)).map((c) => c.label).join(" ") : "";
+        return { label: s.label, q: `${profile} ${s.q}`.trim() };
+      }),
+    [prefs.savedSearches, get],
+  );
+  const history = useMemo(() => prefs.history.filter((h) => !h.patient).slice(0, 10).map((h) => ({ label: h.q, q: h.q })), [prefs.history]);
+
+  const rows = useMemo(() => {
+    const ranked = tab === "you" ? rankFeed(feed.items, saved, "Matches your saved search") : history.length ? rankFeed(feed.items, history, "Related to your search") : feed.items.map((item) => ({ item, score: 0, reason: null }));
+    const kept = tab === "everywhere" && !history.length ? ranked : ranked.filter((r) => r.score > 0);
+    return sortFeed(kept, sort).slice(0, 20);
+  }, [tab, feed, saved, history, sort]);
+
+  const recentToSave = prefs.history.filter((h) => !h.patient && !prefs.savedSearches.some((s) => s.q === h.q && !s.patient)).slice(0, 4);
 
   return (
     <Main
@@ -90,32 +120,23 @@ export function HomePage() {
               ))}
             </div>
           </SideCard>
-          <SideCard title="My patients" action={<Link to="/patients/new" className="text-xs font-semibold text-brand-700 dark:text-brand-300">+ Add</Link>}>
-            <ul className="space-y-2">
-              {patients.map((p) => (
-                <li key={p.id}>
-                  <Link to={`/patients/${p.id}`} className="flex items-center gap-2 hover:underline">
-                    <Lock className="h-4 w-4 text-slate-400" />
-                    <span className="font-medium">{p.patient.nickname}</span>
-                    <span className="text-xs text-slate-500">{p.oncology.treatments.length} treatments</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-xs text-slate-500">
-              {patients.length} of 5 · private to you
-            </p>
-          </SideCard>
-          <SideCard title="Saved topics">
-            <ul className="space-y-1.5">
-              {app.user.saved_hierarchies.map((s) => (
-                <li key={s.id}>
-                  <Link to={`/search?q=${encodeURIComponent(s.query)}`} className="hover:underline">
-                    {s.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
+          <SideCard title="Saved searches">
+            {prefs.savedSearches.length ? (
+              <ul className="space-y-1.5">
+                {prefs.savedSearches.map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-2">
+                    <Link to={savedSearchHref(s)} className="truncate hover:underline">
+                      {s.label}
+                    </Link>
+                    <button onClick={() => prefs.removeSavedSearch(s.id)} aria-label={`Remove saved search ${s.label}`} className="rounded p-0.5 text-slate-400 hover:text-slate-700">
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slate-500">None yet. Your For you feed is built from the searches you save.</p>
+            )}
           </SideCard>
           <p className="px-2 text-xs text-slate-500">For information only. Not a medical recommendation.</p>
         </>
@@ -129,16 +150,56 @@ export function HomePage() {
             </button>
           ))}
         </div>
-        <span className="text-xs text-slate-500">Newest first</span>
+        <select value={sort} onChange={(e) => setSort(e.target.value as FeedSort)} aria-label="Sort feed" className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900">
+          {SORTS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
       </div>
-      {patients.length === 0 && (
-        <Link to="/patients/new" className="card mb-3 flex items-center gap-2 p-3 text-sm">
-          <Plus className="h-4 w-4" /> Add a virtual patient
-        </Link>
+      <p className="px-3 pb-2 text-xs text-slate-500">
+        {tab === "you"
+          ? saved.length
+            ? `New items matching your ${saved.length} saved search${saved.length > 1 ? "es" : ""}.`
+            : "Built from the searches you save."
+          : history.length
+            ? `New items related to your ${history.length} recent searches.`
+            : "Everything new from the sources Pharmasight checks."}
+      </p>
+      {tab === "you" && !saved.length && (
+        <div className="card mx-1 mb-3 p-4">
+          <div className="font-semibold">Save a search to build your feed</div>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Run a search and click Save search. New trials, papers, and FDA updates that match it will appear here.</p>
+          {recentToSave.length > 0 && (
+            <>
+              <div className="mt-3 text-xs font-semibold text-slate-500">Or save one of your recent searches</div>
+              <ul className="mt-1 space-y-1">
+                {recentToSave.map((h) => (
+                  <li key={h.at} className="flex items-center justify-between gap-2 text-sm">
+                    <Link to={`/search?q=${encodeURIComponent(h.q)}`} className="truncate hover:underline">
+                      {h.q}
+                    </Link>
+                    <button
+                      onClick={() => {
+                        prefs.toggleSavedSearch({ q: h.q, label: h.q });
+                        toast("Search saved");
+                      }}
+                      className="action shrink-0"
+                    >
+                      <Bookmark className="h-3.5 w-3.5" /> Save
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
       )}
-      {items.map((i) => (
-        <FeedPost key={i.kind + i.id} item={i} />
+      {rows.map((r) => (
+        <FeedPost key={r.item.kind + r.item.id} row={r} />
       ))}
+      {!rows.length && (tab === "everywhere" || saved.length > 0) && <p className="px-3 py-8 text-center text-sm text-slate-500">Nothing new matches yet.</p>}
     </Main>
   );
 }

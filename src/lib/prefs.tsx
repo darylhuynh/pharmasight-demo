@@ -9,6 +9,20 @@ export interface HistoryEntry {
   patient?: string;
 }
 
+export interface SavedSearch {
+  id: string;
+  q: string;
+  patient?: string;
+  dp?: string;
+  label: string;
+  at: string;
+}
+
+export function savedSearchHref(s: Pick<SavedSearch, "q" | "patient" | "dp">): string {
+  if (!s.patient) return `/search?q=${encodeURIComponent(s.q)}`;
+  return `/search?patient=${s.patient}${s.dp ? `&dp=${s.dp}` : ""}${s.q ? `&add=${encodeURIComponent(s.q)}` : ""}`;
+}
+
 export interface Prefs {
   vocabulary: Vocabulary;
   view: ViewMode;
@@ -18,6 +32,8 @@ export interface Prefs {
   historyPaused: boolean;
   history: HistoryEntry[];
   saved: string[];
+  savedSearches: SavedSearch[];
+  joinedCommunities: string[];
   feedback: Record<string, "up" | "down">;
   consent: "opted_in" | "opted_out";
   sentRewards: Record<string, string[]>;
@@ -34,6 +50,8 @@ const DEFAULTS: Prefs = {
   historyPaused: false,
   history: [],
   saved: [],
+  savedSearches: [],
+  joinedCommunities: [],
   feedback: {},
   consent: "opted_in",
   sentRewards: {},
@@ -41,7 +59,7 @@ const DEFAULTS: Prefs = {
   vaultReads: [],
 };
 
-const KEY = "pharmasight-poc-prefs-v1";
+const KEY = "pharmasight-poc-prefs-v2";
 
 interface PrefsApi extends Prefs {
   set: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
@@ -49,6 +67,9 @@ interface PrefsApi extends Prefs {
   removeHistory: (at: string) => void;
   clearHistory: () => void;
   toggleSaved: (id: string) => void;
+  toggleSavedSearch: (s: Omit<SavedSearch, "id" | "at">) => void;
+  removeSavedSearch: (id: string) => void;
+  toggleCommunity: (id: string) => void;
   logVaultRead: (what: string) => void;
   reset: () => void;
 }
@@ -94,6 +115,16 @@ export function PrefsProvider({ children, seedHistory }: { children: ReactNode; 
       clearHistory: () => setPrefs((p) => ({ ...p, history: [] })),
       toggleSaved: (id) =>
         setPrefs((p) => ({ ...p, saved: p.saved.includes(id) ? p.saved.filter((s) => s !== id) : [...p.saved, id] })),
+      toggleSavedSearch: (s) =>
+        setPrefs((p) => {
+          const same = (x: SavedSearch) => x.q === s.q && x.patient === s.patient && x.dp === s.dp;
+          return p.savedSearches.some(same)
+            ? { ...p, savedSearches: p.savedSearches.filter((x) => !same(x)) }
+            : { ...p, savedSearches: [{ ...s, id: `ss_${Date.now().toString(36)}`, at: new Date().toISOString() }, ...p.savedSearches] };
+        }),
+      removeSavedSearch: (id) => setPrefs((p) => ({ ...p, savedSearches: p.savedSearches.filter((x) => x.id !== id) })),
+      toggleCommunity: (id) =>
+        setPrefs((p) => ({ ...p, joinedCommunities: p.joinedCommunities.includes(id) ? p.joinedCommunities.filter((c) => c !== id) : [...p.joinedCommunities, id] })),
       logVaultRead: (what) =>
         setPrefs((p) => ({ ...p, vaultReads: [{ at: new Date().toISOString(), what }, ...p.vaultReads].slice(0, 30) })),
       reset: () => setPrefs({ ...DEFAULTS, history: seedHistory }),

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowBigDown, ArrowBigUp, ArrowLeft, Heart, MessageSquare, Share2, ShieldAlert, Users } from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ArrowBigDown, ArrowBigUp, ArrowLeft, Heart, MessageSquare, Share2, ShieldAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope } from "../lib/claims";
-import type { Comment, Post } from "../lib/types";
-import { Banner, Main, SideCard } from "../components/Shell";
+import type { Comment, Community, Post } from "../lib/types";
+import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, References } from "../components/evidence";
 import { Badge, cx, useToast } from "../components/ui";
@@ -76,93 +76,242 @@ function useLocalComments(postId: string) {
   return { local: all[postId] ?? [], add };
 }
 
+const daysAgo = (age: string) => {
+  const n = parseInt(age, 10) || 1;
+  if (/just now|hour/.test(age)) return 0;
+  if (/week/.test(age)) return 7 * n;
+  if (/month/.test(age)) return 30 * n;
+  return /day/.test(age) ? n : 0;
+};
+type FeedSort = "hot" | "new" | "top";
+const sortPosts = (posts: Post[], sort: FeedSort) =>
+  [...posts].sort((a, b) => (sort === "new" ? daysAgo(a.age) - daysAgo(b.age) : sort === "top" ? b.upvotes - a.upvotes : b.upvotes / (daysAgo(b.age) + 2) - a.upvotes / (daysAgo(a.age) + 2)));
+
+function JoinButton({ c }: { c: Community }) {
+  const prefs = usePrefs();
+  const toast = useToast();
+  const joined = prefs.joinedCommunities.includes(c.id);
+  return (
+    <button
+      onClick={() => {
+        prefs.toggleCommunity(c.id);
+        toast(joined ? `Left ${c.name}` : `Joined ${c.name}`);
+      }}
+      className={joined ? "btn-outline !py-1 text-xs" : "btn-primary !py-1 text-xs"}
+      aria-pressed={joined}
+    >
+      {joined ? "Leave" : "Join"}
+    </button>
+  );
+}
+
+function CommunityTag({ c }: { c: Community }) {
+  return (
+    <Link to={`/community?c=${c.id}`} className="flex items-center gap-1.5 font-semibold text-slate-800 hover:underline dark:text-slate-200">
+      <Avatar label={c.name.slice(0, 1)} tone={c.color} />
+      {c.name}
+    </Link>
+  );
+}
+
+function Directory() {
+  const { app } = useData();
+  const prefs = usePrefs();
+  const sorted = [...app.communities].sort((a, b) => {
+    const ja = prefs.joinedCommunities.includes(a.id) ? 0 : 1;
+    const jb = prefs.joinedCommunities.includes(b.id) ? 0 : 1;
+    return ja - jb || (ja === 0 ? a.name.localeCompare(b.name) : b.members - a.members);
+  });
+  return (
+    <div>
+      <p className="px-3 pb-2 text-sm text-slate-600 dark:text-slate-400">Join communities to share experiences and see their posts in your feed. You can leave any time.</p>
+      <ul className="divide-y divide-line dark:divide-slate-800">
+        {sorted.map((c) => {
+          const posts = app.community.filter((p) => p.community === c.id).length;
+          const joined = prefs.joinedCommunities.includes(c.id);
+          return (
+            <li key={c.id} className="flex items-start gap-3 px-3 py-3">
+              <span className="pt-0.5">
+                <Avatar label={c.name.slice(0, 1)} tone={c.color} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-white">{c.name}</span>
+                  {joined && <Badge tone="emerald">Joined</Badge>}
+                  {c.sensitive && <Badge tone="violet">Supportive space</Badge>}
+                </div>
+                <p className="text-sm text-slate-600 dark:text-slate-400">{c.about}</p>
+                <p className="text-xs text-slate-500">
+                  {c.members.toLocaleString("en-US")} members · {posts} {posts === 1 ? "post" : "posts"}
+                </p>
+              </div>
+              <JoinButton c={c} />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function CommunityPage() {
   const { app } = useData();
   const prefs = usePrefs();
   const support = useSupport();
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const [sort, setSort] = useState<FeedSort>("hot");
+  const joined = app.communities.filter((c) => prefs.joinedCommunities.includes(c.id));
+  const view = params.get("view") ?? (joined.length ? "feed" : "browse");
+  const only = params.get("c");
+  const byId = Object.fromEntries(app.communities.map((c) => [c.id, c]));
+  const inFeed = only ? [only] : joined.map((c) => c.id);
+  const posts = sortPosts(app.community.filter((p) => inFeed.includes(p.community)), sort);
+  const discover = app.communities.filter((c) => !prefs.joinedCommunities.includes(c.id)).sort((a, b) => b.members - a.members).slice(0, 3);
+  const setView = (v: string) => setParams(v === "feed" ? {} : { view: v });
   return (
     <CitationScope>
-      <Banner
-        tone="rose"
-        icon={<Users className="h-9 w-9" />}
-        title="ALK-positive community"
-        subtitle="Caregivers and patients sharing experience"
-        actions={
-          <button onClick={() => toast("Posting opens after the beta")} className="btn-primary">
-            Create post
-          </button>
-        }
-      />
       <Main
         right={
           <>
-            <SideCard title="About this community">
-              <p>Share what helped, ask questions, and support each other. Posts are experiences, not medical advice.</p>
-              <ul className="mt-3 space-y-1.5 text-xs">
-                <li>
-                  <strong>1.</strong> Facts should link to a source. Links to verified evidence show as <span className="font-bold text-brand-700">[1]</span>.
-                </li>
-                <li>
-                  <strong>2.</strong> Unsourced health claims are labeled.
-                </li>
-                <li>
-                  <strong>3.</strong> Grief spaces allow supportive replies only.
-                </li>
-              </ul>
+            <SideCard title="Your communities">
+              {joined.length ? (
+                <ul className="space-y-2">
+                  {joined.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between gap-2">
+                      <CommunityTag c={c} />
+                      <JoinButton c={c} />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-slate-500">You haven't joined any communities yet.</p>
+              )}
             </SideCard>
-            <SideCard title="Demo content">
-              <p className="text-xs">These posts, comments, and authors are fictional, written to show how the community works. Facts they cite link to the same verified sources as the rest of the site.</p>
+            {discover.length > 0 && (
+              <SideCard title="Discover">
+                <ul className="space-y-2">
+                  {discover.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between gap-2">
+                      <CommunityTag c={c} />
+                      <JoinButton c={c} />
+                    </li>
+                  ))}
+                </ul>
+                <button onClick={() => setView("browse")} className="mt-2 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  See all communities
+                </button>
+              </SideCard>
+            )}
+            <SideCard title="Community guidelines">
+              <ul className="space-y-1.5 text-xs">
+                <li>Posts share experience, not medical advice.</li>
+                <li>Facts should link to a source; links to verified evidence show as [1].</li>
+                <li>Unsourced health claims are labeled.</li>
+              </ul>
+              <p className="mt-2 text-[11px] text-slate-500">Communities, posts, and comments in this demo are fictional.</p>
             </SideCard>
           </>
         }
       >
-        {app.community.map((p) => {
-          const supported = (prefs.sentRewards[p.id] ?? []).includes("heart");
-          return (
-            <PostCard
-              key={p.id}
-              avatar={<Avatar label={p.author.slice(2, 3).toUpperCase()} tone={toneFor(p.author)} />}
-              meta={
-                <>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">{p.space}</span>
-                  <Dot />
-                  <span>{p.author}</span>
-                  <Badge className="!py-0 !text-[10px]">{p.role}</Badge>
-                  <Dot />
-                  <span>{p.age}</span>
-                </>
-              }
-              title={p.title}
-              href={`/community/${p.id}`}
-              flairs={p.sensitive || p.unsourced ? <Flairs p={p} /> : undefined}
-              actions={
-                <>
-                  <Vote n={p.upvotes} id={p.id} />
-                  <Link to={`/community/${p.id}`} className="action">
-                    <MessageSquare className="h-4 w-4" /> {p.comments}
-                  </Link>
-                  {!p.unsourced && (
-                    <button onClick={() => support(p.id)} className={cx("action", supported && "!text-rose-600")}>
-                      <Heart className={cx("h-4 w-4", supported && "fill-current")} /> {(p.rewards.heart ?? 0) + (supported ? 1 : 0)}
-                    </button>
-                  )}
-                  <button onClick={() => toast("Link copied")} className="action">
-                    <Share2 className="h-4 w-4" /> Share
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2">
+          <div className="flex gap-1">
+            {joined.length > 0 && (
+              <button onClick={() => setView("feed")} className={view === "feed" ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
+                Your feed
+              </button>
+            )}
+            <button onClick={() => setView("browse")} className={view === "browse" ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
+              Browse communities ({app.communities.length})
+            </button>
+          </div>
+          {view === "feed" && (
+            <div className="flex items-center gap-2">
+              <button onClick={() => toast("Posting opens after the beta")} className="btn-primary !py-1 text-xs">
+                Create post
+              </button>
+              <select value={sort} onChange={(e) => setSort(e.target.value as FeedSort)} aria-label="Sort posts" className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900">
+                <option value="hot">Hot</option>
+                <option value="new">New</option>
+                <option value="top">Top</option>
+              </select>
+            </div>
+          )}
+        </div>
+        {view === "browse" ? (
+          <Directory />
+        ) : (
+          <>
+            {joined.length > 1 && (
+              <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+                <button onClick={() => setParams({})} className={cx("chip", !only ? "border-slate-900 bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "border-line bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300")}>
+                  All joined
+                </button>
+                {joined.map((c) => (
+                  <button key={c.id} onClick={() => setParams({ c: c.id })} className={cx("chip", only === c.id ? "border-slate-900 bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "border-line bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300")}>
+                    {c.name}
                   </button>
-                </>
-              }
-            >
-              <p className="line-clamp-2">
-                {p.body}
-                {p.cites.map((c) => (
-                  <Cite key={c} id={c} />
                 ))}
-              </p>
-            </PostCard>
-          );
-        })}
-        <References />
+              </div>
+            )}
+            {only && !prefs.joinedCommunities.includes(only) && byId[only] && (
+              <div className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-xl bg-soft p-3 text-sm dark:bg-slate-900">
+                <span>
+                  You're viewing <strong>{byId[only].name}</strong>. Join to see it in your feed.
+                </span>
+                <JoinButton c={byId[only]} />
+              </div>
+            )}
+            {posts.map((p) => {
+              const supported = (prefs.sentRewards[p.id] ?? []).includes("heart");
+              const c = byId[p.community];
+              return (
+                <PostCard
+                  key={p.id}
+                  avatar={null}
+                  meta={
+                    <>
+                      {c && <CommunityTag c={c} />}
+                      <Dot />
+                      <span>{p.author}</span>
+                      <Badge className="!py-0 !text-[10px]">{p.role}</Badge>
+                      <Dot />
+                      <span>{p.age}</span>
+                    </>
+                  }
+                  title={p.title}
+                  href={`/community/${p.id}`}
+                  flairs={p.sensitive || p.unsourced ? <Flairs p={p} /> : undefined}
+                  actions={
+                    <>
+                      <Vote n={p.upvotes} id={p.id} />
+                      <Link to={`/community/${p.id}`} className="action">
+                        <MessageSquare className="h-4 w-4" /> {p.comments}
+                      </Link>
+                      {!p.unsourced && (
+                        <button onClick={() => support(p.id)} className={cx("action", supported && "!text-rose-600")}>
+                          <Heart className={cx("h-4 w-4", supported && "fill-current")} /> {(p.rewards.heart ?? 0) + (supported ? 1 : 0)}
+                        </button>
+                      )}
+                      <button onClick={() => toast("Link copied")} className="action">
+                        <Share2 className="h-4 w-4" /> Share
+                      </button>
+                    </>
+                  }
+                >
+                  <p className="line-clamp-2">
+                    {p.body}
+                    {p.cites.map((cid) => (
+                      <Cite key={cid} id={cid} />
+                    ))}
+                  </p>
+                </PostCard>
+              );
+            })}
+            {!posts.length && <p className="px-3 py-8 text-center text-sm text-slate-500">No posts yet in the communities you joined.</p>}
+            <References />
+          </>
+        )}
       </Main>
     </CitationScope>
   );
@@ -286,6 +435,7 @@ export function PostPage() {
   const [sort, setSort] = useState<"best" | "new">("best");
   const p = app.community.find((x) => x.id === id);
   if (!p) return <NotFound />;
+  const community = app.communities.find((c) => c.id === p.community);
   const top = local.filter((c) => !c.role.startsWith("reply:"));
   const replies = local.filter((c) => c.role.startsWith("reply:"));
   const seeded = [...(p.comments_list ?? [])].sort((a, b) => (sort === "best" ? b.upvotes - a.upvotes : 0));
@@ -296,12 +446,15 @@ export function PostPage() {
       <Main
         right={
           <>
-            <SideCard title="ALK-positive community">
-              <p className="text-xs">Caregivers and patients sharing experience. Posts are experiences, not medical advice.</p>
-              <Link to="/community" className="btn-outline mt-3 w-full">
-                Back to community
-              </Link>
-            </SideCard>
+            {community && (
+              <SideCard title={community.name} action={<JoinButton c={community} />}>
+                <p className="text-xs">{community.about}</p>
+                <p className="mt-1 text-xs text-slate-500">{community.members.toLocaleString("en-US")} members</p>
+                <Link to={`/community?c=${community.id}`} className="btn-outline mt-3 w-full">
+                  More from this community
+                </Link>
+              </SideCard>
+            )}
             <SideCard title="Demo content">
               <p className="text-xs">Posts and comments are fictional. Cited facts link to verified sources.</p>
             </SideCard>
@@ -312,8 +465,7 @@ export function PostPage() {
           <Link to="/community" aria-label="Back" className="rounded-full bg-soft p-1.5 hover:bg-slate-200 dark:bg-slate-800">
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <Avatar label={p.author.slice(2, 3).toUpperCase()} tone={toneFor(p.author)} />
-          <span className="font-semibold text-slate-800 dark:text-slate-200">{p.space}</span>
+          {community ? <CommunityTag c={community} /> : <span className="font-semibold text-slate-800 dark:text-slate-200">{p.space}</span>}
           <Dot />
           <span>{p.age}</span>
         </div>

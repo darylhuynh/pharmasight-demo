@@ -7,15 +7,15 @@ import { cx } from "./ui";
 export const TOUR_QUERY = "ALK+ NSCLC stage IV 63F Chinese progressed on alectinib, brain mets";
 
 const STEPS: { route: string; title: string; body: string }[] = [
-  { route: "/", title: "Irene's home feed", body: "New trials, papers, and FDA actions on the topics she follows. Her patients and saved topics are on the left." },
+  { route: "/", title: "Irene's home feed", body: "For you follows the searches she saves; Everywhere follows her search history. Each post has a short summary from its source." },
   { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Search the way people talk", body: "Her words become editable filters. The summary covers treatments (dose, side effects, follow-up, cost), trials, papers, and FDA updates. Click the stats on the right to filter." },
   { route: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, title: "Edit a filter", body: "Remove “After alectinib” and alectinib moves from the “Not a match” list to the top. Click any [number] to see the source." },
   { route: "/drug/lorlatinib?tab=results", title: "Detailed trial results", body: "Pick a trial to see every reported outcome, results by sex, race, and age, and the data date." },
   { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages were enrolled, compared with Mom." },
   { route: "/drug/trastuzumab-deruxtecan?tab=safety", title: "Side effects", body: "The boxed warning and the full side-effect table from the FDA label." },
   { route: "/patients/mom/edit", title: "Set up a virtual patient", body: "Enter or change Mom's details. Only a nickname, birth year, and month-and-year dates are stored." },
-  { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "Evidence as it stood in January 2025, with trial eligibility checked against Mom's details." },
-  { route: "/community/post-1", title: "Community", body: "Caregivers share experience; posts link to the same cited evidence." },
+  { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "What happened, why it stopped, and a look back at whether other options, including comfort care, had better support." },
+  { route: "/community?view=browse", title: "Communities", body: "Join the communities that fit, then read and reply to posts. Facts in posts link to the same cited evidence." },
 ];
 
 export function DemoTour() {

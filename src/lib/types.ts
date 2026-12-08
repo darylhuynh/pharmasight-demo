@@ -119,7 +119,7 @@ export interface Goal {
   claims: string[];
 }
 
-export type KeyFact = "efficacy" | "side_effects" | "dosage" | "interactions" | "duration" | "stop" | "follow_up" | "cost";
+export type KeyFact = "efficacy" | "subgroups" | "side_effects" | "dosage" | "interactions" | "duration" | "stop" | "follow_up" | "cost";
 
 export interface Drug {
   id: string;
@@ -258,7 +258,6 @@ export interface FeedItem {
   url: string;
   internal?: boolean;
   drug?: string;
-  why: string;
   source: string;
   summary?: string | null;
   summary_basis?: string | null;
@@ -390,6 +389,8 @@ export interface ReviewOption {
 }
 
 export interface Review {
+  story: { plan: string; happened: string; stopped: string; next: string };
+  assessment: { verdict: string; tone: "good" | "warn" | "neutral"; summary: string[]; options: { name: string; verdict: string; tone: "good" | "warn" | "neutral"; reason: string }[]; caveat: string };
   id: string;
   title: string;
   summary: string;
@@ -421,10 +422,19 @@ export interface AppData {
   ingestion: { runs: { run_id: string; started_at: string; finished_at: string; duration_s: number; mode: string; status: string; per_source: Record<string, Record<string, number>>; failures: { id: string; url?: string; error: string }[] }[]; documents: { id: string; source: string; url: string; retrieved_at: string; sha256: string; bytes: number; path: string; content_type: string; original_sha256?: string; approval_date?: string }[] };
   quality: Quality;
   conflicts: { conflicts: Conflict[]; context: { group: string; claims: string[]; cutoffs: string[]; decision: string }[] };
-  classAlk: { id: string; name: string; hierarchy: string[]; drugs: string[]; comparator_note: string; rows: { label: string; aid: string | null; fmt?: string; cells: Record<string, string | string[]>; note?: string; unit?: string }[] };
+  classAlk: {
+    id: string;
+    name: string;
+    hierarchy: string[];
+    drugs: string[];
+    comparator_note: string;
+    rows: { label: string; aid: string | null; fmt?: string; cells: Record<string, string | string[]>; note?: string; unit?: string }[];
+    fit_scenario: { title: string; overall: string; subgroup: string; fit: string; sex: string };
+  };
   app: {
     user: User;
     community: Post[];
+    communities: Community[];
     support: { name: string; publisher: string; url: string }[];
     learning_aids: Record<string, { term: string; text: string }>;
     built_at: string;
@@ -445,7 +455,6 @@ export interface User {
   member_since: string;
   consent: { choice: string; recorded_at: string; policy_version: string };
   credits: { promotional: { amount: number; status: string; reason: string; release_after: string; checks: string[][]; released_at: string }; purchased: { amount: number }; balance: number };
-  saved_hierarchies: { id: string; name: string; path: string[]; query: string; alerts: boolean }[];
   history: { q: string; at: string; patient?: string }[];
   following: string[];
 }
@@ -461,10 +470,20 @@ export interface Comment {
   replies?: Comment[];
 }
 
+export interface Community {
+  id: string;
+  name: string;
+  about: string;
+  members: number;
+  color: "brand" | "rose" | "violet" | "sky" | "amber" | "emerald" | "slate";
+  sensitive?: boolean;
+}
+
 export interface Post {
   id: string;
   author: string;
   role: string;
+  community: string;
   space: string;
   title: string;
   body: string;

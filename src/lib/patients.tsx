@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { QueryFacets } from "./match";
+import type { FacetKey, QueryFacets } from "./match";
 import type { Treatment, Vault, VaultField } from "./types";
 
 // Virtual patients live in the protected vault in the product. In this demo they are kept in the browser.
@@ -8,7 +8,7 @@ export interface PatientRecord extends Vault {
   hasReviews: boolean;
 }
 
-const KEY = "pharmasight-poc-patients-v2";
+const KEY = "pharmasight-poc-patients-v3";
 export const PATIENT_LIMIT = 5;
 
 type Group = { section: "core" | "oncology"; group: string; label: string };
@@ -77,7 +77,7 @@ export function blankPatient(nickname: string): PatientRecord {
     patient: { id, nickname, relationship: "", is_teaching_case: false, status: "living", review_mode: "current", dates_confidence: "as entered", created_at: now.slice(0, 10), updated_at: now.slice(0, 10) },
     core: {
       demographics: [blankField("birth_year", "Birth year"), blankField("sex", "Sex"), blankField("race", "Race"), blankField("ancestry", "Ancestry"), blankField("country", "Country of residence")],
-      body: [blankField("height", "Height"), blankField("weight", "Weight")],
+      body: [blankField("height", "Height"), blankField("weight", "Weight"), blankField("weight_loss", "Recent weight loss")],
       lifestyle: [blankField("smoking", "Smoking history")],
       function: [blankField("ecog", "ECOG performance status")],
       comorbidities: [blankField("ild_history", "Lung disease history (ILD/pneumonitis)"), blankField("lvef", "Heart function (LVEF)")],
@@ -210,6 +210,46 @@ export function decisionPoints(rec: PatientRecord): DecisionPoint[] {
   const dps: DecisionPoint[] = tx.map((t, i) => ({ id: `DP${i + 1}`, title: i === 0 ? "Diagnosis" : `Progression ${i}`, date: t.start, drug: t.drug, display: t.display }));
   if (rec.patient.status !== "deceased") dps.push({ id: `DP${tx.length + 1}`, title: tx.length ? `Now (after ${tx[tx.length - 1].display})` : "Now", date: null, drug: null, display: null });
   return dps;
+}
+
+export type FacetSource = "recorded" | "inferred" | "you";
+
+// Where each search detail came from. Inferred details count for less in matching than recorded ones.
+export function profileSearch(rec: PatientRecord, dp?: string): { facets: QueryFacets; source: Partial<Record<FacetKey, FacetSource>> } {
+  const facets = searchFacets(rec, dp);
+  const st = (key: string): FacetSource => (field(rec, key)?.status === "inferred" ? "inferred" : "recorded");
+  const pick = (...keys: string[]): FacetSource => (keys.some((k) => field(rec, k) && field(rec, k)!.status !== "not recorded" && st(k) === "recorded") ? "recorded" : "inferred");
+  const source: Partial<Record<FacetKey, FacetSource>> = {};
+  if (facets.disease) source.disease = pick("site", "histology");
+  if (facets.histology) source.histology = st("histology");
+  if (facets.biomarker) source.biomarker = st(facets.biomarker === "alk" ? "alk" : facets.biomarker === "her2mut" ? "her2_mutation" : "her2_ihc");
+  if (facets.stage) source.stage = facets.brain && st("stage") === "inferred" ? "recorded" : st("stage");
+  if (facets.line) source.line = "recorded";
+  if (facets.brain) source.brain = "recorded";
+  if (facets.sex) source.sex = st("sex");
+  if (facets.age) source.age = st("birth_year");
+  if (facets.ancestry) source.ancestry = pick("race", "ancestry");
+  if (facets.country) source.country = st("country");
+  return { facets, source };
+}
+
+const monthOf = (ym: string) => {
+  const [y, m] = ym.split("-");
+  return m ? `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][parseInt(m, 10) - 1]} ${y}` : y;
+};
+
+// A plain-language account of one treatment from what the family entered.
+export function treatmentStory(rec: PatientRecord, i: number): { plan: string; happened: string; stopped: string; next: string } {
+  const tx = rec.oncology.treatments;
+  const t = tx[i];
+  const next = tx[i + 1];
+  const name = rec.patient.nickname;
+  const when = t.start ? ` in about ${monthOf(t.start)}` : "";
+  const plan = `${i === 0 ? `${name} started treatment with` : `When the cancer grew again, ${name} switched to`} ${t.display}${when}.`;
+  const happened = t.best_response && !/not recorded|not assessed/i.test(t.best_response) ? `${t.best_response.replace(/\.$/, "")}.` : "How well it worked was not recorded.";
+  const stopped = !t.stop ? `${name} is still taking it.` : `It was stopped in about ${monthOf(t.stop)}: ${t.stop_reason.charAt(0).toLowerCase()}${t.stop_reason.slice(1).replace(/\.$/, "")}.`;
+  const nextStep = next ? `Next step: ${next.display}.` : !t.stop ? "The next decision comes if the cancer grows or side effects become too much." : rec.patient.status === "deceased" ? "No further cancer treatment." : "Next step: not yet decided.";
+  return { plan, happened, stopped, next: nextStep };
 }
 
 export function searchFacets(rec: PatientRecord, dp?: string): QueryFacets {
