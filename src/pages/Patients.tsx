@@ -4,11 +4,13 @@ import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, Rotat
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
-import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, treatmentStory, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
 import type { Treatment, VaultField } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
-import { Cite, References, TemplateText } from "../components/evidence";
+import { Cite, References } from "../components/evidence";
+import { DecisionSummary, draftFor } from "../components/DecisionSummary";
+import { lookbackFor } from "../lib/lookback";
 import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
 
@@ -274,6 +276,32 @@ function TreatmentEditor({ value, onChange }: { value: Treatment[]; onChange: (t
               <input value={t.best_response} onChange={(e) => upd(i, { best_response: e.target.value })} placeholder="e.g. Tumor shrank, stable for 2 years" className={cls} />
             </label>
           </div>
+          <details className="mt-3 rounded-lg bg-soft p-2.5 dark:bg-slate-800/50" open={!!t.notes && Object.keys(t.notes).length > 0}>
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">Summary in your own words (optional)</summary>
+            <p className="mt-1 text-[11px] text-slate-500">Shown on the decision instead of the draft. Leave blank to use the draft built from the details above.</p>
+            <div className="mt-2 grid gap-2">
+              {(
+                [
+                  ["plan", "The plan", "What did the doctors propose, and why?"],
+                  ["happened", "What happened", "How did it go? Side effects, scans, how she felt."],
+                  ["stopped", "Why it stopped", "What led to stopping?"],
+                  ["next", "Next step", "What came next?"],
+                  ["lookback", "Your notes looking back", "What the doctors said, her wishes, your thoughts."],
+                ] as const
+              ).map(([k, label, ph]) => (
+                <label key={k} className="text-xs text-slate-500">
+                  {label}
+                  <textarea
+                    value={t.notes?.[k] ?? ""}
+                    onChange={(e) => upd(i, { notes: { ...(t.notes ?? {}), [k]: e.target.value } })}
+                    rows={2}
+                    placeholder={ph}
+                    className={cls}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
         </div>
       ))}
       <button
@@ -414,18 +442,6 @@ export function NewPatientPage() {
 
 /* ---------- patient page ---------- */
 
-export function DecisionStory({ story }: { story: { plan: string; happened: string; stopped: string; next: string } }) {
-  return (
-    <div className="space-y-1">
-      <p>
-        <TemplateText t={story.plan} /> <TemplateText t={story.happened} /> <TemplateText t={story.stopped} />
-      </p>
-      <p className="font-medium text-slate-900 dark:text-white">
-        <TemplateText t={story.next} />
-      </p>
-    </div>
-  );
-}
 
 type PTab = "overview" | "details" | "missing" | "privacy";
 
@@ -466,7 +482,7 @@ export function PatientPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { get } = usePatients();
-  const { reviews, app } = useData();
+  const { reviews, app, vault } = useData();
   const prefs = usePrefs();
   const rec = id ? get(id) : undefined;
   useEffect(() => {
@@ -585,7 +601,10 @@ export function PatientPage() {
                     href={review ? `/patients/${rec.id}/review/${d.id}` : `/search?patient=${rec.id}&dp=${d.id}`}
                     flairs={
                       review ? (
-                        <Badge tone={review.assessment.tone === "good" ? "emerald" : review.assessment.tone === "warn" ? "amber" : "slate"}>Looking back: {review.assessment.verdict.toLowerCase()}</Badge>
+                        (() => {
+                          const lb = lookbackFor(rec, review);
+                          return <Badge tone={lb.verdict.tone === "good" ? "emerald" : lb.verdict.tone === "warn" ? "amber" : "slate"}>Looking back: {lb.verdict.label.toLowerCase()}</Badge>;
+                        })()
                       ) : t && !t.stop ? (
                         <Badge tone="emerald">Ongoing</Badge>
                       ) : undefined
@@ -603,7 +622,15 @@ export function PatientPage() {
                       </>
                     }
                   >
-                    {t ? <DecisionStory story={review?.story ?? treatmentStory(rec, rec.oncology.treatments.indexOf(t))} /> : <p>Search with {rec.patient.nickname}'s details to see treatments and trials that fit now.</p>}
+                    {t ? (
+                      (() => {
+                        const i = rec.oncology.treatments.indexOf(t);
+                        const d = draftFor(rec, i, rec.hasReviews ? vault.oncology.treatments : [], review?.story);
+                        return <DecisionSummary rec={rec} index={i} draft={d.story} cited={d.cited} compact />;
+                      })()
+                    ) : (
+                      <p>Search with {rec.patient.nickname}'s details to see treatments and trials that fit now.</p>
+                    )}
                   </PostCard>
                 );
               })}

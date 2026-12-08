@@ -1,10 +1,21 @@
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/reddit-sans";
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Reddit Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Reddit's neutral greys (content, weak content, dividers, surfaces) in place of Tailwind slate. */
+  --color-slate-50: #f6f8f9;
+  --color-slate-100: #eaedef;
+  --color-slate-200: #e5ebee;
+  --color-slate-300: #b8c5c9;
+  --color-slate-400: #8ba2ad;
+  --color-slate-500: #576f76;
+  --color-slate-600: #3e5359;
+  --color-slate-700: #2a3c42;
+  --color-slate-800: #1a282d;
+  --color-slate-900: #0f1a1c;
   --color-brand-50: #ecfbfa;
   --color-brand-100: #cff4f2;
   --color-brand-200: #a2e8e5;
@@ -15,11 +26,12 @@
   --color-brand-700: #0b5f68;
   --color-brand-800: #0d4c54;
   --color-brand-900: #0f3f46;
-  --color-ai-50: #f3f1ff;
-  --color-ai-100: #e8e4ff;
-  --color-ai-500: #6d5df6;
-  --color-ai-600: #5b4fe0;
-  --color-ai-700: #4a3fc0;
+  --color-ai-50: #eaf2ff;
+  --color-ai-100: #d6e6ff;
+  --color-ai-200: #b3cffa;
+  --color-ai-500: #2563c9;
+  --color-ai-600: #0a449b;
+  --color-ai-700: #0a3a85;
   --color-line: #e5ebee;
   --color-soft: #f6f8f9;
   --shadow-pop: 0 8px 30px -8px rgb(15 23 42 / 0.25);
@@ -32,7 +44,7 @@ html.large-text {
   font-size: 18px;
 }
 body {
-  @apply bg-white text-sm text-slate-800 dark:bg-[#0b1416] dark:text-slate-200;
+  @apply bg-white text-sm leading-5 text-slate-900 dark:bg-[#0b1416] dark:text-slate-200;
 }
 
 /* Reddit-like surfaces: hairline borders, soft grey side cards, rounded pills. */
@@ -49,7 +61,7 @@ body {
   @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500;
+  @apply inline-flex min-h-8 items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500;
 }
 @utility btn-primary {
   @apply btn bg-brand-600 text-white hover:bg-brand-700;
@@ -61,13 +73,13 @@ body {
   @apply btn border border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200;
 }
 @utility action {
-  @apply inline-flex items-center gap-1.5 rounded-full bg-soft px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700;
+  @apply inline-flex h-8 items-center gap-1.5 rounded-full bg-slate-100 px-3 text-xs font-semibold text-slate-900 transition hover:bg-slate-300/60 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700;
 }
 @utility link {
   @apply font-medium text-brand-700 underline-offset-2 hover:underline dark:text-brand-300;
 }
 @utility label {
-  @apply text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
+  @apply text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400;
 }
 
 .markdown h1 {

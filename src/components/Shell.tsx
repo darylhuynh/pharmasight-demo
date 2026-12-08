@@ -245,7 +245,7 @@ export function Main({ children, right, header, narrow }: { children: ReactNode;
   return (
     <div>
       {header}
-      <div className={cx("mx-auto flex gap-6 px-4 py-4", narrow ? "max-w-3xl" : "max-w-[1120px]")}>
+      <div className={cx("mx-auto flex gap-6 px-4 pt-5 pb-10", narrow ? "max-w-3xl" : "max-w-[1120px]")}>
         <div className="min-w-0 flex-1">{children}</div>
         {right && <aside className="hidden w-80 shrink-0 space-y-4 xl:block">{right}</aside>}
       </div>
@@ -258,16 +258,16 @@ export function Banner({ title, subtitle, icon, actions, tone = "brand", childre
   const bg = { brand: "from-brand-600 to-brand-400", dark: "from-slate-800 to-slate-600", rose: "from-rose-600 to-rose-400", indigo: "from-indigo-600 to-indigo-400" }[tone];
   return (
     <div className="mx-auto max-w-[1120px] px-4 pt-4">
-      <div className={cx("h-20 rounded-xl bg-gradient-to-r", bg)} />
-      <div className="flex flex-wrap items-end justify-between gap-3 px-2 sm:px-4">
-        <div className="-mt-8 flex items-end gap-3">
-          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-white bg-white text-brand-700 shadow-sm dark:border-[#0b1416] dark:bg-slate-900">{icon}</div>
-          <div className="pb-1">
-            <h1 className="text-2xl font-bold leading-tight text-slate-900 dark:text-white">{title}</h1>
-            {subtitle && <div className="text-sm text-slate-500">{subtitle}</div>}
+      <div className={cx("h-24 rounded-xl bg-gradient-to-r sm:h-28", bg)} />
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-2 sm:px-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="-mt-10 flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-full border-4 border-white bg-white text-brand-700 shadow-sm dark:border-[#0b1416] dark:bg-slate-900">{icon}</div>
+          <div className="min-w-0 pt-3">
+            <h1 className="text-2xl font-bold leading-8 text-slate-900 sm:text-[28px] dark:text-white">{title}</h1>
+            {subtitle && <div className="mt-0.5 text-sm text-slate-500">{subtitle}</div>}
           </div>
         </div>
-        {actions && <div className="flex gap-2 pb-1">{actions}</div>}
+        {actions && <div className="flex gap-2 pt-4">{actions}</div>}
       </div>
       {children}
     </div>

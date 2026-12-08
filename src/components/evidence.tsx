@@ -163,6 +163,15 @@ export function Cite({ id }: { id: string }) {
 export function TemplateText({ t, className, citeOnce }: { t: string; className?: string; citeOnce?: boolean }) {
   const { claims } = useData();
   const parts = parseTemplate(t, claims);
+  // Keep a unit that follows a number ("600 mg", "2 weeks") together with it, ahead of the citation mark.
+  for (let i = 0; i < parts.length - 1; i++) {
+    const next = parts[i + 1];
+    const m = parts[i].kind === "value" && next.kind === "text" ? /^ (mg\/kg|mg|months?|years?|weeks?|days?|hours?)\b/.exec(next.text) : null;
+    if (m) {
+      parts[i] = { ...parts[i], text: parts[i].text + m[0] };
+      parts[i + 1] = { ...next, text: next.text.slice(m[0].length) };
+    }
+  }
   const showCite = (i: number) => !citeOnce || !parts.slice(i + 1).some((q) => q.claimId === parts[i].claimId);
   return (
     <span className={className}>

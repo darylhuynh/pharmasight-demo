@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Sparkles, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
+import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
@@ -37,7 +37,7 @@ const LINE: Record<string, string> = { "first-line": "as a first treatment", "af
 
 function understood(f: QueryFacets): string {
   const bits = [f.biomarker ? BIO[f.biomarker] : "", f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease ? "lung cancer" : ""].filter(Boolean);
-  if (!bits.length && !f.stage && !f.line && !f.brain) return "Showing evidence across all cancer types in the sources collected so far (mostly lung cancer with ALK or HER2 changes).";
+  if (!bits.length && !f.stage && !f.line && !f.brain) return "All cancer types we cover (mostly lung cancer with ALK or HER2 changes).";
   let s = bits.length ? `Evidence for ${bits.join(" ")}` : "Evidence";
   if (f.stage === "metastatic") s += " that has spread";
   if (f.line) s += `, ${LINE[f.line]}`;
@@ -95,7 +95,7 @@ function ResultPost({ r }: { r: Result }) {
       actions={
         <>
           <button onClick={() => setWhy(!why)} className="action">
-            {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Why {r.m.pct}%
+            {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Match details
           </button>
           {!d.external && d.type !== "community" && (
             <button onClick={() => { prefs.toggleSaved(d.id); toast(saved ? "Removed" : "Saved"); }} className="action">
@@ -175,9 +175,9 @@ function Findings({ results, tab, filters, setTab, setFilters }: { results: Resu
   const dates = results.map((r) => (r.doc.pmid ? publications[r.doc.pmid]?.available_from : r.doc.updated)).filter(Boolean).sort() as string[];
   const setQuality = (k: Quality) => setFilters({ ...filters, quality: filters.quality === k ? undefined : k });
   return (
-    <SideCard title="What we found">
+    <SideCard title="About these results">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
-      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Click a row to filter.</div>
+      <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter.</div>
       <div className="label mt-4 mb-1">How well they match</div>
       <div className="space-y-0.5">
         <Bar label="Strong (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
@@ -270,10 +270,10 @@ function Summary({ results, facets, onTab }: { results: Result[]; facets: QueryF
   return (
     <section className="mb-3 rounded-2xl border border-line p-4 dark:border-slate-800">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-        <Sparkles className="h-3.5 w-3.5 text-ai-500" /> Summary
+        <Pin className="h-3.5 w-3.5" /> Summary
       </div>
       <p className="text-sm leading-relaxed">
-        {understood(facets)} We found{" "}
+        {understood(facets)} Found{" "}
         {nums.map(([id, n, label], i) => (
           <span key={id}>
             {i > 0 && (i === nums.length - 1 ? ", and " : ", ")}
@@ -601,7 +601,7 @@ export function SearchPage() {
           </form>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-1.5 px-3">
-          <span className="text-xs text-slate-500">{rec ? "Searching with:" : "We understood:"}</span>
+          <span className="text-xs text-slate-500">{rec ? "Searching with:" : "Filters:"}</span>
           {chips.filter((c) => facets[c.facet] !== undefined).map((c) => (
             <span key={c.facet + c.label} title={c.detail ?? FACET_LABEL[c.facet]} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
               {c.label}

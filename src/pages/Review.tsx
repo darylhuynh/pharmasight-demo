@@ -1,17 +1,19 @@
 import { useMemo, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarClock, CircleCheck, CircleHelp, CircleX, Flower2, History, MapPin, Search, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CalendarClock, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, History, MapPin, Search, TriangleAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, dayLabel, fmtValue, monthLabel, pick } from "../lib/claims";
 import { term } from "../lib/vocab";
 import { evaluate } from "../lib/eligibility";
 import { allFields, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
+import { lookbackFor, THRESHOLD, type CheckResult, type Effect } from "../lib/lookback";
+import { DecisionSummary, draftFor, useTreatmentNotes } from "../components/DecisionSummary";
 import { chipsFromFacets } from "../lib/interpret";
 import type { ReviewCell, ReviewOption } from "../lib/types";
 import { Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
-import { Aid, Badge, cx, Disclaimer, Notice, Segmented } from "../components/ui";
+import { Aid, Badge, cx, Disclaimer, Notice, Segmented, useToast } from "../components/ui";
 import { outcomeName } from "./Drug";
 import { NotFound } from "./NotFound";
 
@@ -130,6 +132,63 @@ function OptionCard({ o, mode, rec, dp }: { o: ReviewOption; mode: "then" | "tod
   );
 }
 
+function EffectIcon({ effect }: { effect: Effect }) {
+  const [Icon, cls] =
+    effect === "+" ? [CircleCheck, "text-emerald-600"] : effect === "-" ? [CircleX, "text-amber-600"] : effect === "?" ? [CircleHelp, "text-slate-400"] : [CircleMinus, "text-slate-400"];
+  return <Icon className={cx("mt-0.5 h-4 w-4 shrink-0", cls)} />;
+}
+
+const fmtPts = (n: number) => `${n} ${n === 1 ? "pt" : "pts"}`;
+function effectLabel(row: CheckResult): string {
+  if (row.effect === "+") return `Supports this choice · +${row.weight}`;
+  if (row.effect === "-") return `Weakens this choice · −${row.weight}`;
+  if (row.effect === "?") return "Unknown · 0";
+  return "No effect · 0";
+}
+
+function FamilyNotes({ rec, index }: { rec: PatientRecord; index: number }) {
+  const { notes, update } = useTreatmentNotes(rec, index);
+  const toast = useToast();
+  const [text, setText] = useState(notes.lookback ?? "");
+  const [editing, setEditing] = useState(!notes.lookback);
+  return (
+    <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
+      <h2 className="text-base font-semibold">Your notes</h2>
+      <p className="text-xs text-slate-500">What the doctors said, {rec.patient.nickname}'s wishes, or your own thoughts. Only you can see this.</p>
+      {editing ? (
+        <>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="For example: Mom wanted to try one more treatment so she could see her granddaughter's graduation." className="mt-2 w-full rounded-lg border border-line bg-white p-2.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900" />
+          <div className="mt-2 flex gap-2">
+            <button
+              onClick={() => {
+                update({ lookback: text }, "Look-back notes updated");
+                setEditing(false);
+                toast("Saved");
+              }}
+              disabled={!text.trim()}
+              className="btn-primary disabled:opacity-50"
+            >
+              Save
+            </button>
+            {notes.lookback && (
+              <button onClick={() => setEditing(false)} className="btn-ghost">
+                Cancel
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 whitespace-pre-line rounded-lg bg-soft p-3 text-sm dark:bg-slate-900">{notes.lookback}</p>
+          <button onClick={() => setEditing(true)} className="mt-2 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+            Edit
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function ReviewPage() {
   const { id = "mom", dp } = useParams();
   const { reviews, claims, app, vault } = useData();
@@ -152,6 +211,9 @@ export function ReviewPage() {
     return !f || isMissing(f) || JSON.stringify(f) === JSON.stringify(seed);
   });
   const added = r.missing_data.length - missing.length;
+  const lb = lookbackFor(rec, r);
+  const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
+  const draft = txIndex >= 0 ? draftFor(rec, txIndex, vault.oncology.treatments, r.story) : { story: r.story, cited: true };
   const name = rec.patient.nickname;
 
   return (
@@ -209,56 +271,78 @@ export function ReviewPage() {
         </div>
 
         <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
-          <h2 className="text-base font-semibold">What happened</h2>
-          <dl className="mt-2 space-y-2 text-sm leading-relaxed">
-            {(
-              [
-                ["The plan", r.story.plan],
-                ["What happened", r.story.happened],
-                ["Why it stopped", r.story.stopped],
-                ["Next step", r.story.next],
-              ] as const
-            ).map(([k, t]) => (
-              <div key={k} className="grid gap-1 sm:grid-cols-[130px_1fr] sm:gap-3">
-                <dt className="pt-0.5 text-xs font-semibold text-slate-500">{k}</dt>
-                <dd className="text-slate-800 dark:text-slate-200">
-                  <TemplateText t={t} citeOnce />
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <h2 className="mb-2 text-base font-semibold">What happened</h2>
+          {txIndex >= 0 ? <DecisionSummary rec={rec} index={txIndex} draft={draft.story} cited={draft.cited} /> : <p className="text-sm text-slate-500">This treatment is no longer in {name}'s record.</p>}
         </section>
 
-        <section className={cx("mt-4 rounded-xl border p-4", r.assessment.tone === "warn" ? "border-amber-200 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-900/10" : r.assessment.tone === "good" ? "border-emerald-200 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-900/10" : "border-line dark:border-slate-800")}>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold">Looking back: were there better options?</h2>
-            <Badge tone={r.assessment.tone === "good" ? "emerald" : r.assessment.tone === "warn" ? "amber" : "slate"}>{r.assessment.verdict}</Badge>
+        <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">Looking back</h2>
+            <Badge tone={lb.verdict.tone === "good" ? "emerald" : lb.verdict.tone === "warn" ? "amber" : "slate"}>{lb.verdict.label}</Badge>
           </div>
-          <p className="text-xs text-slate-500">Weighs results, quality of life, and {name}'s condition, using everything known today, including stopping cancer drugs.</p>
-          <div className="mt-2 space-y-2 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-            {r.assessment.summary.map((t, i) => (
-              <p key={i}>
-                <TemplateText t={t} citeOnce />
-              </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            A checklist, scored from {name}'s record and published evidence. Nothing here is written freehand: change a detail in the record and the result updates.
+          </p>
+          <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
+            {lb.rows.map((row) => (
+              <li key={row.label} className="flex gap-3 py-2.5 text-sm">
+                <EffectIcon effect={row.effect} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span className="font-semibold text-slate-900 dark:text-white">{row.label}</span>
+                    <span className="text-xs text-slate-500">{effectLabel(row)}</span>
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-300">
+                    <TemplateText t={row.text} citeOnce />
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {row.input.kind === "record" ? (
+                      <>
+                        From {name}'s record: {row.input.name} ={" "}
+                        <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "not recorded"}</span>
+                        {row.input.value && ` (${row.input.status})`} ·{" "}
+                        <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                          {row.input.value ? "Change" : "Add"}
+                        </Link>
+                      </>
+                    ) : row.input.kind === "trial" ? (
+                      <>Checked against the trial's entry rules using {name}'s record.</>
+                    ) : (
+                      <>From published evidence; the same for every patient.</>
+                    )}
+                  </p>
+                </div>
+              </li>
             ))}
+          </ul>
+          <div className="mt-2 rounded-lg bg-soft p-3 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              Supports {fmtPts(lb.supports)} · Weakens {fmtPts(lb.weakens)} · Unknown {lb.unknown}
+            </span>{" "}
+            = {lb.score > 0 ? "+" : ""}
+            {lb.score} on balance. Each item counts 1 or 2 points by how directly it applies; an inferred detail counts half. {THRESHOLD} or more gives “{r.assessment.labels.good.toLowerCase()}”, −{THRESHOLD} or less gives “{r.assessment.labels.warn.toLowerCase()}”, anything between gives “{r.assessment.labels.neutral.toLowerCase()}”. Unknowns don't count either way; filling them in can change the result.
           </div>
-          <ul className="mt-3 divide-y divide-line rounded-xl bg-white px-3 dark:divide-slate-800 dark:bg-slate-900">
-            {r.assessment.options.map((o) => (
-              <li key={o.name} className="py-2.5 text-sm">
+
+          <h3 className="mt-4 text-sm font-semibold">How the other options compare</h3>
+          <ul className="mt-1 divide-y divide-line dark:divide-slate-800">
+            {r.assessment.options.filter((o) => !o.name.includes("(chosen)")).map((o) => (
+              <li key={o.name} className="py-2 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-white">{o.name}</span>
+                  <span className="font-medium text-slate-900 dark:text-white">{o.name}</span>
                   <Badge tone={o.tone === "good" ? "emerald" : o.tone === "warn" ? "amber" : "slate"}>{o.verdict}</Badge>
                 </div>
-                <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+                <p className="text-slate-600 dark:text-slate-400">
                   <TemplateText t={o.reason} citeOnce />
                 </p>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs italic text-slate-600 dark:text-slate-400">
+          <p className="mt-3 text-xs text-slate-500">
             <TemplateText t={r.assessment.caveat} />
           </p>
         </section>
+
+        {txIndex >= 0 && <FamilyNotes rec={rec} index={txIndex} />}
 
         <h2 className="mt-6 text-base font-semibold">The evidence at the time</h2>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft p-2.5 dark:bg-slate-900">

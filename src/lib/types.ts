@@ -339,7 +339,16 @@ export interface VaultField {
   subtype?: string;
 }
 
+export interface DecisionNotes {
+  plan?: string;
+  happened?: string;
+  stopped?: string;
+  next?: string;
+  lookback?: string;
+}
+
 export interface Treatment {
+  notes?: DecisionNotes;
   line: number;
   decision_point: string;
   drug: string;
@@ -388,9 +397,27 @@ export interface ReviewOption {
   cells: Record<string, ReviewCell>;
 }
 
+export interface LookbackCheck {
+  kind: "evidence" | "field" | "eligibility";
+  label: string;
+  weight: number;
+  effect?: string;
+  text?: string;
+  keys?: string[];
+  missing?: string;
+  rules?: { pattern: string; effect: string; text: string }[];
+  claim?: string;
+  results?: Record<string, { effect: string; text: string }>;
+}
+
 export interface Review {
   story: { plan: string; happened: string; stopped: string; next: string };
-  assessment: { verdict: string; tone: "good" | "warn" | "neutral"; summary: string[]; options: { name: string; verdict: string; tone: "good" | "warn" | "neutral"; reason: string }[]; caveat: string };
+  assessment: {
+    labels: { good: string; neutral: string; warn: string };
+    checks: LookbackCheck[];
+    options: { name: string; verdict: string; tone: "good" | "warn" | "neutral"; reason: string }[];
+    caveat: string;
+  };
   id: string;
   title: string;
   summary: string;
