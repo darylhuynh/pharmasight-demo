@@ -22,6 +22,7 @@ const STEPS: Step[] = [
   { route: SEARCH, title: "Edit a filter", body: "Remove “After alectinib” and alectinib moves from the “Not a match” list to the top." },
   { route: "/drug/lorlatinib?cite=crown-5y", cite: true, title: "Every number has a source", body: "Each [number] opens the quoted passage, the source document, and its date. Every number is re-checked against a saved copy of the source on every build." },
   { route: "/drug/alectinib?tab=results&cite=alex-label-pfs-irc-hr", cite: true, title: "Sources that disagree are flagged", body: "The FDA label and ClinicalTrials.gov report different hazard ratios for the same ALEX analysis. The label value is shown, flagged, while a reviewer checks." },
+  { route: "/how-we-check", title: "How every fact is checked", body: "The five checks every number passes on each build, the conflicts caught so far, and every source used." },
   { route: "/drug/lorlatinib?tab=people", title: "Who was studied", body: "How many women, which races, and what ages each trial enrolled, compared with Mom." },
   { route: "/patients/mom/edit", title: "Set up a virtual patient", body: "Enter or change Mom's details. Only a nickname, birth year, and month-and-year dates are stored." },
   { route: "/patients/mom/review/DP3", title: "Review a past decision", body: "What happened, why it stopped, and what the published evidence said about every option at the time, including comfort care." },

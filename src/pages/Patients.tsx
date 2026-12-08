@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, RotateCcw, Search, Trash2, TriangleAlert, UserRound } from "lucide-react";
-import { useData } from "../lib/data";
+import { useData, useLoaded } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
 import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
@@ -482,7 +482,9 @@ export function PatientPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { get } = usePatients();
-  const { reviews, app, vault } = useData();
+  const { app } = useData();
+  const reviews = useLoaded("reviews");
+  const vault = useLoaded("vault");
   const prefs = usePrefs();
   const rec = id ? get(id) : undefined;
   useEffect(() => {

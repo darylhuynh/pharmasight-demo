@@ -1,16 +1,16 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, ListChecks, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
-import { useData } from "../lib/data";
+import { useData, useLoaded } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick } from "../lib/claims";
 import { term } from "../lib/vocab";
 import { evaluate } from "../lib/eligibility";
-import { allFields, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
+import { allFields, field, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
 import { MATCH_LABEL, recordChecks, type RecordCheckRow } from "../lib/recordChecks";
 import { DecisionSummary, draftFor, useTreatmentNotes } from "../components/DecisionSummary";
 import { chipsFromFacets } from "../lib/interpret";
-import type { Claim, EvidencePanel, Review, ReviewCell, ReviewOption, StandsOut } from "../lib/types";
+import type { Claim, EvidencePanel, LabelCondition, Review, ReviewCell, ReviewOption, StandsOut } from "../lib/types";
 import { Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
 import { Aid, Badge, cx, Disclaimer, Notice, Segmented, useToast } from "../components/ui";
@@ -56,28 +56,63 @@ function ChangedNote({ since, children }: { since: string; children: ReactNode }
   );
 }
 
+// A labeled-indication condition checked against the current record, with the same rules the pipeline used.
+function checkCondition(rec: PatientRecord, c: LabelCondition): { result: string; why: string } {
+  for (const key of c.keys) {
+    const f = field(rec, key);
+    const value = f && f.status !== "not recorded" ? String(f.result ?? f.value ?? "").trim() : "";
+    if (!value) continue;
+    const rule = c.rules.find((r) => new RegExp(r.pattern, "i").test(value));
+    return { result: rule ? rule.result : "unknown", why: `${fieldName(f!)}: ${value} (${f!.status})` };
+  }
+  const f = field(rec, c.keys[0]);
+  return { result: "unknown", why: `${f ? fieldName(f) : c.label}: not recorded` };
+}
+
+function labelResults(rec: PatientRecord, p: EvidencePanel): string[] {
+  return (p.fit.label ?? []).flatMap((g) => g.conditions.map((c) => checkCondition(rec, c).result));
+}
+
+function Counts({ results }: { results: string[] }) {
+  const n = (k: string) => results.filter((x) => x === k).length;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="inline-flex items-center gap-0.5"><CircleCheck className="h-3.5 w-3.5 text-slate-400" />{n("meets")}</span>
+      <span className="inline-flex items-center gap-0.5"><CircleX className="h-3.5 w-3.5 text-slate-400" />{n("does not meet")}</span>
+      <span className="inline-flex items-center gap-0.5"><CircleHelp className="h-3.5 w-3.5 text-slate-400" />{n("unknown")}</span>
+    </span>
+  );
+}
+
+const countText = (what: string, r: string[]) =>
+  `${what}: ${r.filter((x) => x === "meets").length} met, ${r.filter((x) => x === "does not meet").length} not met, ${r.filter((x) => x === "unknown").length} unknown`;
+
 function Cell({ c, mode, since }: { c: ReviewCell; mode: Mode; since: string }) {
   const { claims } = useData();
   if (!c.claim) return <span className="text-xs text-slate-400">{c.missing ? "No result found" : "—"}</span>;
   if (mode === "then" && !c.available_then) return <span className="text-[11px] text-slate-400">Published {monthLabel(c.available_from)}</span>;
   if (mode === "today" && c.today) {
     const now = claims[c.today.claim];
+    const entry = (h: NonNullable<ReviewCell["today"]>["history"][number], extra = "") => {
+      const hc = claims[h.claim];
+      return (
+        <span key={h.claim} className="block">
+          {cellValue(hc, c)} ({(h.cutoff ?? "").replace(/ \(.*\)$/, "") || hc.source.source_name}, {hc.source.source_name}, {monthLabel(h.available_from)}
+          {extra})<Cite id={h.claim} />
+        </span>
+      );
+    };
+    const after = c.today.history.filter((h) => !h.then);
+    const before = c.today.history.filter((h) => h.then);
     return (
       <span>
         <strong className="tabular-nums text-slate-900 dark:text-white">{cellValue(now, c)}</strong>
         <Cite id={now.id} />
-        {c.today.changed && (
-          <ChangedNote since={since}>
-            {c.today.history.map((h) => {
-              const hc = claims[h.claim];
-              return (
-                <span key={h.claim} className="block">
-                  {cellValue(hc, c)} ({(h.cutoff ?? "").replace(/ \(.*\)$/, "") || hc.source.source_name}, {hc.source.source_name}, {monthLabel(h.available_from)}
-                  {h.claim === c.claim ? "; used in the review at the time" : ""})<Cite id={h.claim} />
-                </span>
-              );
-            })}
-          </ChangedNote>
+        {c.today.changed && <ChangedNote since={since}>{after.map((h) => entry(h))}</ChangedNote>}
+        {(c.today.changed || before.length > 1) && (
+          <span className="mt-1 block text-[10.5px] leading-snug text-slate-500">
+            Public by {since}: {before.map((h) => entry(h, h.claim === c.claim ? "; used in the review at the time" : "; earlier analysis"))}
+          </span>
         )}
       </span>
     );
@@ -92,6 +127,16 @@ function Cell({ c, mode, since }: { c: ReviewCell; mode: Mode; since: string }) 
       <strong className="tabular-nums text-slate-900 dark:text-white">{val}</strong>
       <Cite id={c.claim} />
       {!c.available_then && <span className="ml-1 rounded bg-ai-50 px-1 text-[10px] font-semibold text-ai-700 dark:bg-ai-700/30 dark:text-ai-100">later</span>}
+      {!!c.earlier_analyses?.length && (
+        <span className="block text-[10.5px] leading-snug text-slate-500">
+          {c.cutoff_label}
+          {c.earlier_analyses.map((e) => (
+            <span key={e.claim} className="block">
+              Earlier analysis: {cellValue(claims[e.claim], c)} ({e.cutoff_label})<Cite id={e.claim} />
+            </span>
+          ))}
+        </span>
+      )}
       {c.note && <span className="block text-[10.5px] leading-snug text-slate-500">{c.note}</span>}
     </span>
   );
@@ -274,6 +319,34 @@ function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOptio
           {changed?.latest && <ChangedNote since={since}>At the time: {then.latest.text ? <TemplateText t={then.latest.text} /> : then.latest.none}</ChangedNote>}
         </PanelField>
         <PanelField label={`Fit to ${rec.patient.nickname}'s profile`}>
+          {!!fit.label?.length && (
+            <div className="mb-2">
+              <div className="text-xs font-semibold text-slate-500">FDA label conditions</div>
+              {fit.label.map((g) => (
+                <div key={g.claim} className="mt-1">
+                  <span className="block text-xs text-slate-600 dark:text-slate-400">
+                    <TemplateText t={g.quote} />
+                  </span>
+                  <ul className="mt-1 space-y-1">
+                    {g.conditions.map((c) => {
+                      const res = checkCondition(rec, c);
+                      return (
+                        <li key={c.label} className="flex items-start gap-2">
+                          <EligPill result={res.result} />
+                          <span className="min-w-0">
+                            {c.label}
+                            <span className="block text-xs text-slate-600 dark:text-slate-400">{rec.patient.nickname}: {res.why}</span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+          {fit.label_none && <span className="mb-2 block text-xs text-slate-500">FDA label conditions: {fit.label_none}</span>}
+          {elig.length > 0 && fit.label?.length ? <div className="text-xs font-semibold text-slate-500">Trial entry rules</div> : null}
           {elig.length ? (
             <ul className="space-y-1.5">
               {elig.map((e) => (
@@ -289,7 +362,7 @@ function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOptio
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : fit.label?.length || fit.label_none ? null : (
             <span className="text-slate-500">{fit.none}</span>
           )}
         </PanelField>
@@ -335,7 +408,7 @@ function GlanceGrid({ r, rec, mode, onPick }: { r: Review; rec: PatientRecord; m
             const p = mode === "today" ? o.panel_today : o.panel;
             const ch = mode === "today" ? panelChanges(o.panel, o.panel_today) : null;
             const fit = p.fit.eligibility.map((e) => evaluate(e.claim, rec, r.id, e).result);
-            const n = (k: string) => fit.filter((x) => x === k).length;
+            const label = labelResults(rec, p);
             const mark = (on?: boolean) => on && <span title={`Changed since ${r.evidence_date_label}`} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />;
             const strengthFull = p.strength.level ? `${p.strength.level}${p.strength.patients ? `, ${p.strength.patients} patients` : ""}` : p.strength.text ?? "";
             const h2hFull = p.head_to_head.items.length ? p.head_to_head.items.map((h) => plainTemplate(h.text, claims)).join(" ") : p.head_to_head.text ?? "";
@@ -362,15 +435,24 @@ function GlanceGrid({ r, rec, mode, onPick }: { r: Review; rec: PatientRecord; m
                   {p.latest.date ? monthLabel(p.latest.date) : <span className="text-slate-400">None</span>}
                   {mark(ch?.latest)}
                 </td>
-                <td className="whitespace-nowrap px-2 py-2" title={fit.length ? `Trial entry criteria: ${n("meets")} met, ${n("does not meet")} not met, ${n("unknown")} unknown` : p.fit.none ?? ""}>
-                  {fit.length ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span className="inline-flex items-center gap-0.5"><CircleCheck className="h-3.5 w-3.5 text-slate-400" />{n("meets")}</span>
-                      <span className="inline-flex items-center gap-0.5"><CircleX className="h-3.5 w-3.5 text-slate-400" />{n("does not meet")}</span>
-                      <span className="inline-flex items-center gap-0.5"><CircleHelp className="h-3.5 w-3.5 text-slate-400" />{n("unknown")}</span>
+                <td
+                  className="whitespace-nowrap px-2 py-2"
+                  title={[label.length ? countText("FDA label conditions", label) : p.fit.label_none, fit.length ? countText("Trial entry rules", fit) : null, !label.length && !fit.length && !p.fit.label_none ? p.fit.none : null].filter(Boolean).join(". ")}
+                >
+                  {label.length > 0 && (
+                    <span className="flex items-center gap-1.5">
+                      {fit.length > 0 && <span className="w-9 text-[10px] text-slate-500">Label</span>}
+                      <Counts results={label} />
                     </span>
-                  ) : (
-                    <span className="text-slate-400">Not checked</span>
+                  )}
+                  {fit.length > 0 && (
+                    <span className="flex items-center gap-1.5">
+                      {label.length > 0 && <span className="w-9 text-[10px] text-slate-500">Trial</span>}
+                      <Counts results={fit} />
+                    </span>
+                  )}
+                  {!label.length && !fit.length && (
+                    <span className="text-slate-400">{o.group === "nondrug" ? "No trial entry rules" : p.fit.label_none ? "Label not collected" : "No entry rules"}</span>
                   )}
                 </td>
               </tr>
@@ -476,7 +558,9 @@ function FamilyNotes({ rec, index }: { rec: PatientRecord; index: number }) {
 
 export function ReviewPage() {
   const { id = "mom", dp } = useParams();
-  const { reviews, claims, app, vault } = useData();
+  const { claims, app } = useData();
+  const reviews = useLoaded("reviews");
+  const vault = useLoaded("vault");
   const { get } = usePatients();
   const prefs = usePrefs();
   const [params] = useSearchParams();

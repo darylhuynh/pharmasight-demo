@@ -389,7 +389,7 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
                 </Link>
                 <span className="text-xs text-slate-500">{selected.doc.subtitle}</span>
               </div>
-              <KeyFacts drug={drug} first={safety ? "side_effects" : undefined} />
+              <KeyFacts drug={drug} first={safety ? "side_effects" : undefined} line={facets.line ? (facets.line === "first-line" ? "first-line" : "later-line") : null} />
               <div className="flex flex-wrap gap-x-4 gap-y-1 pb-1 text-xs font-semibold">
                 <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}?tab=results`} className="text-brand-700 hover:underline dark:text-brand-300">
                   Full trial results →

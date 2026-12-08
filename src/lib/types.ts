@@ -142,6 +142,13 @@ export interface Goal {
 }
 
 export type KeyFact = "efficacy" | "subgroups" | "side_effects" | "dosage" | "interactions" | "duration" | "stop" | "follow_up" | "cost";
+// Efficacy and subgroup facts are sentences tagged with the setting of the claims they cite.
+export interface SettingSentence {
+  text: string;
+  setting: GlanceSetting | null;
+}
+export type KeyFacts = Partial<Record<Exclude<KeyFact, "efficacy" | "subgroups">, string>> & { efficacy?: SettingSentence[]; subgroups?: SettingSentence[] };
+export type LineKey3 = GlanceSetting["key"];
 
 export interface Drug {
   id: string;
@@ -171,7 +178,7 @@ export interface Drug {
   label?: { version: string; effective_date: string; set_id: string; dailymed_url: string; manufacturer: string; pharm_class_epc: string[]; pharm_class_moa: string[]; route: string[] };
   approvals?: Approval[];
   at_a_glance?: { metric: string; claim: string; arm: string; vs?: string; fmt: string; note: string; setting: GlanceSetting }[];
-  key_facts?: Partial<Record<KeyFact, string>> | null;
+  key_facts?: KeyFacts | null;
   side_effects_status?: { level: string; text: string } | null;
   trial_results?: {
     trial: string;
@@ -402,6 +409,9 @@ export interface ReviewCell {
   available_from?: string | null;
   note?: string | null;
   missing?: string;
+  // The most recent data cut-off public at the decision date, and older analyses that were public then.
+  cutoff_label?: string | null;
+  earlier_analyses?: { claim: string; cutoff: string | null; cutoff_label: string; available_from: string | null }[];
   // The same analysis across data cut-offs, for the separate "What is known today" view.
   today?: { claim: string; changed: boolean; history: { claim: string; cutoff: string | null; available_from: string; then: boolean }[] } | null;
 }
@@ -453,13 +463,26 @@ export interface RecordCheck {
   results?: Record<string, PopulationMatch>;
 }
 
+export interface LabelCondition {
+  label: string;
+  keys: string[];
+  result: string;
+  rules: { pattern: string; result: string }[];
+}
+
 export interface EvidencePanel {
   fda: { status: string; rank: number; text: string | null; detail: string | null; claims: string[] };
   strength: { level: string | null; rank: number; text?: string; claim?: string; trial?: string | null; patients?: number | null; patients_source?: { claim?: string; trial?: string } | null };
   head_to_head: { items: { with: string; claim: string; text: string }[]; text: string | null };
   guideline: string;
   latest: { date: string | null; claim: string | null; text: string | null; none: string | null };
-  fit: { eligibility: { claim: string; criterion: string; list: string; result: string; why: string }[]; none: string | null };
+  fit: {
+    eligibility: { claim: string; criterion: string; list: string; result: string; why: string }[];
+    none: string | null;
+    // Conditions in the FDA-labeled indication, quoted from an approval or label claim, checked against the record.
+    label?: { claim: string; quote: string; conditions: LabelCondition[] }[];
+    label_none?: string | null;
+  };
 }
 
 
@@ -520,10 +543,15 @@ export interface AppData {
     learning_aids: Record<string, { term: string; text: string }>;
     built_at: string;
     repo: string;
+    last_decision: { patient: string; id: string; title: string; drug: string; date_label: string; href: string };
   };
   vault: Vault;
   reviews: { patient: string; generated_at: string; generator: string; decision_points: Review[] };
 }
+
+// Files only some pages need; they load when such a page opens (lib/data.tsx).
+export type LazyKey = "sources" | "ingestion" | "conflicts" | "vault" | "reviews";
+export type CoreData = Omit<AppData, LazyKey>;
 
 export interface User {
   display_name: string;

@@ -30,6 +30,7 @@ const SORTS: { id: FeedSort; label: string }[] = [
 const FOLLOW_TOPIC = "ALK-positive lung cancer";
 
 function FirstVisitCard({ onDismiss }: { onDismiss: () => void }) {
+  const last = useData().app.last_decision;
   const entries = [
     { to: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, icon: Search, label: "Search the way you'd ask", sub: `“${TOUR_QUERY}”` },
     { to: "/patients/mom", icon: ClipboardList, label: "Review Mom's treatment decisions", sub: "What the evidence said about every option at each decision" },
@@ -58,6 +59,9 @@ function FirstVisitCard({ onDismiss }: { onDismiss: () => void }) {
           </Link>
         ))}
       </div>
+      <Link to={last.href} className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300">
+        Start with the last decision: {last.drug}, {last.date_label} →
+      </Link>
     </section>
   );
 }
@@ -119,7 +123,7 @@ export function HomePage() {
   const { feed } = useData();
   const prefs = usePrefs();
   const toast = useToast();
-  const { get } = usePatients();
+  const { get } = usePatients({ load: false });
   const [tab, setTab] = useState<"you" | "everywhere">("you");
   const [sort, setSort] = useState<FeedSort>("newest");
 

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { FacetKey, QueryFacets } from "./match";
 import type { Treatment, Vault, VaultField } from "./types";
+import { useLazyData } from "./data";
 
 // Virtual patients live in the protected vault in the product. In this demo they are kept in the browser.
 export interface PatientRecord extends Vault {
@@ -106,6 +107,8 @@ export function blankPatient(nickname: string): PatientRecord {
 
 interface Store {
   patients: PatientRecord[];
+  ready: boolean;
+  need: () => void;
   get: (id: string) => PatientRecord | undefined;
   save: (rec: PatientRecord, detail?: string) => void;
   add: (rec: PatientRecord) => void;
@@ -116,42 +119,60 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-export function PatientsProvider({ seed, children }: { seed: Vault; children: ReactNode }) {
-  const mom = useMemo<PatientRecord>(() => ({ ...structuredClone(seed), id: "mom", hasReviews: true }), [seed]);
-  const [patients, setPatients] = useState<PatientRecord[]>(() => {
+// Patients saved in this browser load at once. A first visit seeds Mom from the vault file, which is downloaded only when
+// a page that uses patients asks for it (usePatients), so the home page never fetches the vault.
+export function PatientsProvider({ children }: { children: ReactNode }) {
+  const [wantVault, setWantVault] = useState(false);
+  const seed = useLazyData("vault", wantVault);
+  const mom = useMemo<PatientRecord | null>(() => (seed ? { ...structuredClone(seed), id: "mom", hasReviews: true } : null), [seed]);
+  const [patients, setPatients] = useState<PatientRecord[] | null>(() => {
     try {
       const s = localStorage.getItem(KEY);
       if (s) return JSON.parse(s);
     } catch {
       /* storage unavailable */
     }
-    return [mom];
+    return null;
   });
   useEffect(() => {
+    if (patients === null && mom) setPatients([mom]);
+  }, [patients, mom]);
+  useEffect(() => {
+    if (patients === null) return;
     try {
       localStorage.setItem(KEY, JSON.stringify(patients));
     } catch {
       /* storage unavailable */
     }
   }, [patients]);
+  const need = useCallback(() => setWantVault(true), []);
+  const base = useCallback(() => (mom ? [mom] : []), [mom]);
 
-  const get = useCallback((id: string) => patients.find((p) => p.id === id), [patients]);
+  const list = useMemo(() => patients ?? (mom ? [mom] : []), [patients, mom]);
+  const get = useCallback((id: string) => list.find((p) => p.id === id), [list]);
   const save = useCallback((rec: PatientRecord, detail = "Details updated") => {
     const now = new Date().toISOString();
     const next = { ...rec, patient: { ...rec.patient, updated_at: now.slice(0, 10) }, audit_log: [...rec.audit_log, { at: now, actor: "Irene Au", action: "patient.updated", detail }] };
-    setPatients((ps) => ps.map((p) => (p.id === rec.id ? next : p)));
-  }, []);
-  const add = useCallback((rec: PatientRecord) => setPatients((ps) => [...ps, rec]), []);
-  const remove = useCallback((id: string) => setPatients((ps) => ps.filter((p) => p.id !== id)), []);
-  const restoreMom = useCallback(() => setPatients((ps) => ps.map((p) => (p.id === "mom" ? mom : p))), [mom]);
-  const reset = useCallback(() => setPatients([mom]), [mom]);
+    setPatients((ps) => (ps ?? base()).map((p) => (p.id === rec.id ? next : p)));
+  }, [base]);
+  const add = useCallback((rec: PatientRecord) => setPatients((ps) => [...(ps ?? base()), rec]), [base]);
+  const remove = useCallback((id: string) => setPatients((ps) => (ps ?? base()).filter((p) => p.id !== id)), [base]);
+  const restoreMom = useCallback(() => mom && setPatients((ps) => (ps ?? base()).map((p) => (p.id === "mom" ? mom : p))), [mom, base]);
+  const reset = useCallback(() => mom && setPatients([mom]), [mom]);
 
-  return <Ctx.Provider value={{ patients, get, save, add, remove, restoreMom, reset }}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={{ patients: list, ready: patients !== null || !!mom, need, get, save, add, remove, restoreMom, reset }}>{children}</Ctx.Provider>
+  );
 }
 
-export function usePatients(): Store {
+// load=false reads whatever is already in the browser without downloading the vault (used by the home page).
+export function usePatients({ load = true }: { load?: boolean } = {}): Store {
   const c = useContext(Ctx);
   if (!c) throw new Error("usePatients outside PatientsProvider");
+  const { need } = c;
+  useEffect(() => {
+    if (load) need();
+  }, [load, need]);
   return c;
 }
 

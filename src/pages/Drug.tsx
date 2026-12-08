@@ -631,7 +631,7 @@ export function DrugPage() {
             {drug.key_facts && (
               <div>
                 <h2 className="mb-1 text-base font-semibold">Key facts</h2>
-                <KeyFacts drug={drug} />
+                <KeyFacts drug={drug} line={inMom ? (inMom.line === 1 ? "first-line" : "later-line") : null} />
               </div>
             )}
             <div className="rounded-xl bg-soft p-4 dark:bg-slate-900">

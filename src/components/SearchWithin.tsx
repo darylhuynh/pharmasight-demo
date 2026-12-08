@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Search as SearchIcon, X } from "lucide-react";
 import { useData } from "../lib/data";
-import type { AppData, Claim, Comment, SearchDoc } from "../lib/types";
+import type { Claim, Comment, CoreData, SearchDoc } from "../lib/types";
 import { Cite } from "./evidence";
 
 interface Passage {
@@ -62,7 +62,7 @@ function flatten(cs: Comment[] = []): Comment[] {
   return cs.flatMap((c) => [c, ...flatten(c.replies)]);
 }
 
-function passagesFor(doc: SearchDoc, data: AppData): Passage[] {
+function passagesFor(doc: SearchDoc, data: CoreData): Passage[] {
   const fromClaims = (cs: Claim[]) => cs.map((c) => ({ label: `${c.endpoint} · ${c.source.source_name}`, text: claimSentence(c), cite: c.id }));
   if (["treatment", "supportive-care", "local-treatment"].includes(doc.type) && doc.drug && data.drugs[doc.drug]) {
     const d = data.drugs[doc.drug];

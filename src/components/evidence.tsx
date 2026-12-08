@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ExternalLink, Flag, Quote, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useData } from "../lib/data";
+import { useData, useLazyData } from "../lib/data";
 import { ciText, CitationScope, dayLabel, displayValue, monthLabel, parseTemplate, sourceShort, useCite } from "../lib/claims";
 import type { Claim } from "../lib/types";
 import { FACET_LABEL, type MatchResult } from "../lib/match";
@@ -43,11 +43,18 @@ export function EvidenceProvider({ children }: { children: ReactNode }) {
 }
 
 function ClaimDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const { claims, conflicts, quality } = useData();
-  const toast = useToast();
+  const { claims } = useData();
   const c = id ? claims[id] : null;
   if (!c) return null;
-  const conflict = conflicts.conflicts.find((cf) => cf.claims.some((x) => x.id === c.id));
+  return <ClaimDrawerBody c={c} onClose={onClose} />;
+}
+
+function ClaimDrawerBody({ c, onClose }: { c: Claim; onClose: () => void }) {
+  const { claims, quality } = useData();
+  const toast = useToast();
+  // The conflict log loads only when a conflicted claim's drawer opens.
+  const conflicts = useLazyData("conflicts", c.status === "conflicted");
+  const conflict = conflicts?.conflicts.find((cf) => cf.claims.some((x) => x.id === c.id));
   const others = c.corroborated_by.map((o) => claims[o].source.source_name).filter((v, i, a) => a.indexOf(v) === i && v !== c.source.source_name);
   return (
     <Drawer
@@ -118,6 +125,9 @@ function ClaimDrawer({ id, onClose }: { id: string | null; onClose: () => void }
           <button className="btn-ghost !py-1 text-xs" onClick={() => toast("Thanks. We'll review it.")}>
             <Flag className="h-3.5 w-3.5" /> Report an error
           </button>
+          <Link to="/how-we-check" onClick={onClose} className="btn-ghost !py-1 text-xs">
+            <ShieldCheck className="h-3.5 w-3.5" /> How we check facts
+          </Link>
         </div>
       </div>
     </Drawer>

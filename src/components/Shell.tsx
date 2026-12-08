@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, Sun, Type, Users, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, ShieldCheck, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { savedSearchHref, usePrefs } from "../lib/prefs";
 import { useSaved } from "../lib/saved";
@@ -169,6 +169,9 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
         </NavItem>
         <NavItem to="/community" icon={Users}>
           Community
+        </NavItem>
+        <NavItem to="/how-we-check" icon={ShieldCheck}>
+          How we check facts
         </NavItem>
       </div>
       <Section title="Saved">

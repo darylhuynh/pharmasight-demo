@@ -1,5 +1,5 @@
 import { Activity, CircleDollarSign, Clock, OctagonX, Pill, Shuffle, Stethoscope, TriangleAlert, Users } from "lucide-react";
-import type { Drug, KeyFact } from "../lib/types";
+import type { Drug, KeyFact, LineKey3, SettingSentence } from "../lib/types";
 import { drugSideEffects } from "../lib/sideEffects";
 import { TemplateText } from "./evidence";
 
@@ -27,8 +27,8 @@ const ICON: Record<KeyFact, typeof Activity> = {
   cost: CircleDollarSign,
 };
 
-export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string>> {
-  const facts = { ...(drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {})) };
+export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string | SettingSentence[]>> {
+  const facts: Partial<Record<KeyFact, string | SettingSentence[]>> = { ...(drug.key_facts ?? (drug.plain ? { efficacy: drug.plain } : {})) };
   if (!facts.side_effects) {
     const s = drugSideEffects(drug);
     facts.side_effects = `${s.label}. ${s.detail}`;
@@ -36,7 +36,34 @@ export function keyFactsOf(drug: Drug): Partial<Record<KeyFact, string>> {
   return facts;
 }
 
-export function KeyFacts({ drug, first }: { drug: Drug; first?: KeyFact }) {
+// Sentences grouped by setting; the group for the given line of treatment comes first.
+function BySetting({ rows, line }: { rows: SettingSentence[]; line?: LineKey3 | null }) {
+  const groups: { label: string | null; key: string | null; rows: SettingSentence[] }[] = [];
+  for (const r of rows) {
+    const label = r.setting?.label ?? null;
+    const g = groups.find((x) => x.label === label);
+    if (g) g.rows.push(r);
+    else groups.push({ label, key: r.setting?.key ?? null, rows: [r] });
+  }
+  if (line) groups.sort((a, b) => Number(b.key === line) - Number(a.key === line));
+  return (
+    <span className="block space-y-1.5">
+      {groups.map((g) => (
+        <span key={g.label ?? "other"} className="block">
+          {g.label && <span className="mr-1 text-xs font-semibold text-slate-900 dark:text-white">{g.label}:</span>}
+          {g.rows.map((r, i) => (
+            <span key={i}>
+              {i > 0 && " "}
+              <TemplateText t={r.text} citeOnce />
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function KeyFacts({ drug, first, line }: { drug: Drug; first?: KeyFact; line?: LineKey3 | null }) {
   const facts = keyFactsOf(drug);
   const order = Object.keys(KEY_FACT_LABEL) as KeyFact[];
   const keys = (first ? [first, ...order.filter((k) => k !== first)] : order).filter((k) => facts[k]);
@@ -50,7 +77,7 @@ export function KeyFacts({ drug, first }: { drug: Drug; first?: KeyFact }) {
               <Icon className="mt-px h-3.5 w-3.5 shrink-0" /> {KEY_FACT_LABEL[k]}
             </dt>
             <dd className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-              <TemplateText t={facts[k]!} citeOnce />
+              {typeof facts[k] === "string" ? <TemplateText t={facts[k] as string} citeOnce /> : <BySetting rows={facts[k] as SettingSentence[]} line={line} />}
             </dd>
           </div>
         );

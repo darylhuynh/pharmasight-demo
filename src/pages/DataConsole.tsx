@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { marked } from "marked";
 import { Archive, ArrowRight, CircleCheck, Database, ExternalLink, FileSearch, GitMerge, ScrollText, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
-import { useData } from "../lib/data";
+import { useData, useLoaded } from "../lib/data";
 import { CitationScope, dayLabel, sourceShort } from "../lib/claims";
 import { ARCHIVE_BASE } from "../lib/config";
 import { TabBar } from "../components/Shell";
@@ -15,7 +15,10 @@ function bytes(n: number) {
 }
 
 export function DataPage() {
-  const { quality, sources, ingestion, claimList, conflicts, claims } = useData();
+  const { quality, claimList, claims } = useData();
+  const sources = useLoaded("sources");
+  const ingestion = useLoaded("ingestion");
+  const conflicts = useLoaded("conflicts");
   const open = useEvidence();
   const [tab, setTab] = useState<Tab>("overview");
   const [pb, setPb] = useState<string>(sources[0].id);
