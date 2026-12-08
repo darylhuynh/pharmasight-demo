@@ -2,22 +2,19 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, ListChecks, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { useData, useLoaded } from "../lib/data";
-import { usePrefs } from "../lib/prefs";
+import { usePrefs, type ViewMode } from "../lib/prefs";
 import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick } from "../lib/claims";
-import { term } from "../lib/vocab";
 import { evaluate } from "../lib/eligibility";
 import { allFields, field, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
 import { MATCH_LABEL, recordChecks, type RecordCheckRow } from "../lib/recordChecks";
 import { DecisionSummary, draftFor, useTreatmentNotes } from "../components/DecisionSummary";
 import { chipsFromFacets } from "../lib/interpret";
-import type { Claim, EvidencePanel, LabelCondition, Review, ReviewCell, ReviewOption, StandsOut } from "../lib/types";
+import type { Claim, EvidencePanel, LabelCondition, ResultHistory, Review, ReviewOption, ReviewResult, StandsOut, TrialSummary } from "../lib/types";
 import { Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
 import { Aid, Badge, cx, Disclaimer, Notice, Segmented, useToast } from "../components/ui";
 import { outcomeName } from "./Drug";
 import { NotFound } from "./NotFound";
-
-const METRIC_TERM: Record<string, string> = { response: "response", brain: "brain", control: "control", survival: "survival", safety: "safety", qol: "qol" };
 
 function EligPill({ result }: { result: string }) {
   const [Icon, label, cls] =
@@ -39,12 +36,6 @@ type Mode = "then" | "today";
 function plainTemplate(t: string | null | undefined, claims: Record<string, Claim>): string {
   if (!t) return "";
   return parseTemplate(t, claims).map((p) => (p.kind === "cite" ? "" : p.kind === "quote" ? `“${p.text}”` : p.text)).join("").replace(/\s+/g, " ").trim();
-}
-
-function cellValue(claim: Claim, c: ReviewCell): string {
-  if (c.fmt === "text") return "Reported";
-  const { value, ci } = pick(claim, c.selector ?? "");
-  return fmtValue(value, ci, c.fmt ?? "raw");
 }
 
 function ChangedNote({ since, children }: { since: string; children: ReactNode }) {
@@ -87,58 +78,194 @@ function Counts({ results }: { results: string[] }) {
 const countText = (what: string, r: string[]) =>
   `${what}: ${r.filter((x) => x === "meets").length} met, ${r.filter((x) => x === "does not meet").length} not met, ${r.filter((x) => x === "unknown").length} unknown`;
 
-function Cell({ c, mode, since }: { c: ReviewCell; mode: Mode; since: string }) {
+// A 10 by 10 grid of dots for "about X out of 100"; a reading aid, not a score (no colors for better or worse).
+function MiniDots({ value }: { value: number }) {
+  const n = Math.round(value);
+  return (
+    <span className="mr-2 inline-grid shrink-0 grid-cols-10 gap-px align-middle" aria-hidden>
+      {Array.from({ length: 100 }, (_, i) => (
+        <span key={i} className={cx("h-[3px] w-[3px] rounded-full", i < n ? "bg-slate-600 dark:bg-slate-300" : "bg-slate-200 dark:bg-slate-700")} />
+      ))}
+    </span>
+  );
+}
+
+// The clinical value of a result: the arm or effect value with its confidence interval, formatted from the claim.
+function clinicalValue(claim: Claim, x: ReviewResult): string {
+  const { value, ci } = pick(claim, x.selector ?? "");
+  if (x.kind === "hr") return fmtValue(value, ci, "hr");
+  const v = fmtValue(value, null, x.kind === "rate" ? "pct" : x.kind === "median" ? "months" : x.fmt ?? "raw");
+  return ci && ci[0] != null ? `${v} (95% CI ${ci[0]} to ${ci[1]})` : v;
+}
+
+function ResultValue({ x, view }: { x: ReviewResult; view: ViewMode }) {
   const { claims } = useData();
-  if (!c.claim) return <span className="text-xs text-slate-400">{c.missing ? "No result found" : "—"}</span>;
-  if (mode === "then" && !c.available_then) return <span className="text-[11px] text-slate-400">Published {monthLabel(c.available_from)}</span>;
-  if (mode === "today" && c.today) {
-    const now = claims[c.today.claim];
-    const entry = (h: NonNullable<ReviewCell["today"]>["history"][number], extra = "") => {
-      const hc = claims[h.claim];
-      return (
-        <span key={h.claim} className="block">
-          {cellValue(hc, c)} ({(h.cutoff ?? "").replace(/ \(.*\)$/, "") || hc.source.source_name}, {hc.source.source_name}, {monthLabel(h.available_from)}
-          {extra})<Cite id={h.claim} />
-        </span>
-      );
-    };
-    const after = c.today.history.filter((h) => !h.then);
-    const before = c.today.history.filter((h) => h.then);
+  const claim = claims[x.claim!];
+  if (view === "plain" || x.both_arms) {
+    const v = parseFloat(pick(claim, x.selector ?? "").value);
     return (
-      <span>
-        <strong className="tabular-nums text-slate-900 dark:text-white">{cellValue(now, c)}</strong>
-        <Cite id={now.id} />
-        {c.today.changed && <ChangedNote since={since}>{after.map((h) => entry(h))}</ChangedNote>}
-        {(c.today.changed || before.length > 1) && (
-          <span className="mt-1 block text-[10.5px] leading-snug text-slate-500">
-            Public by {since}: {before.map((h) => entry(h, h.claim === c.claim ? "; used in the review at the time" : "; earlier analysis"))}
-          </span>
-        )}
+      <span className="inline-flex items-start">
+        {view === "plain" && x.kind === "rate" && Number.isFinite(v) && <MiniDots value={v} />}
+        <span><TemplateText t={x.template!} /></span>
       </span>
     );
   }
-  const claim = claims[c.claim];
-  const val = c.fmt === "text" ? "Reported" : (() => {
-    const { value, ci } = pick(claim, c.selector ?? "");
-    return fmtValue(value, ci, c.fmt ?? "raw");
-  })();
   return (
     <span>
-      <strong className="tabular-nums text-slate-900 dark:text-white">{val}</strong>
-      <Cite id={c.claim} />
-      {!c.available_then && <span className="ml-1 rounded bg-ai-50 px-1 text-[10px] font-semibold text-ai-700 dark:bg-ai-700/30 dark:text-ai-100">later</span>}
-      {!!c.earlier_analyses?.length && (
-        <span className="block text-[10.5px] leading-snug text-slate-500">
-          {c.cutoff_label}
-          {c.earlier_analyses.map((e) => (
-            <span key={e.claim} className="block">
-              Earlier analysis: {cellValue(claims[e.claim], c)} ({e.cutoff_label})<Cite id={e.claim} />
-            </span>
+      <span className="text-slate-500">{x.measure_label}: </span>
+      <strong className="tabular-nums text-slate-900 dark:text-white">{clinicalValue(claim, x)}</strong>
+      <Cite id={claim.id} />
+    </span>
+  );
+}
+
+// Trial, size, dose and flags, shown with every result (design 6.2).
+function ResultMeta({ x, view }: { x: ReviewResult; view: ViewMode }) {
+  const { claims } = useData();
+  const parts = [
+    x.trial,
+    view === "clinical" ? x.phase : null,
+    x.n ? (x.n_source === "trial" ? `${x.n} people in the trial (all groups)` : `${x.n} people`) : "number of people not stated in the source",
+    x.dose,
+    view === "clinical" ? (x.comparator ? `vs ${x.comparator}` : "no comparison group") : null,
+    view === "clinical" ? x.cutoff_label : null,
+  ].filter(Boolean);
+  return (
+    <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">
+      {parts.join(" · ")}
+      {x.flags?.different && (
+        <span className="mt-0.5 block font-medium text-amber-800 dark:text-amber-200">{x.flags.different}</span>
+      )}
+      {x.flags?.small != null && <span className="block font-medium text-amber-800 dark:text-amber-200">Small group: results are uncertain.</span>}
+      {x.earlier_analyses?.map((e) => (
+        <span key={e.claim} className="block">
+          Earlier analysis: {clinicalValue(claims[e.claim], x)} ({e.cutoff_label})<Cite id={e.claim} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function historyEntry(claims: Record<string, Claim>, x: ReviewResult, h: ResultHistory["history"][number], extra = "") {
+  const hc = claims[h.claim];
+  return (
+    <span key={h.claim} className="block">
+      {clinicalValue(hc, x)} ({(h.cutoff ?? "").replace(/ \(.*\)$/, "") || hc.source.source_name}, {hc.source.source_name}, {monthLabel(h.available_from)}
+      {extra})<Cite id={h.claim} />
+    </span>
+  );
+}
+
+// One option's result for one goal. At the decision date only evidence public then is shown; later results appear only in
+// the "What is known today" view, marked "Changed since".
+function ResultView({ e, mode, view, since }: { e: ReviewResult; mode: Mode; view: ViewMode; since: string }) {
+  const { claims } = useData();
+  const label = e.label && <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">{e.label}</span>;
+  if (mode === "today" && e.today_entry) {
+    const now = e.today_entry;
+    const after = (e.today?.history ?? []).filter((h) => !h.then);
+    return (
+      <span className="block">
+        {label}
+        <ResultValue x={now} view={view} />
+        <ResultMeta x={{ ...now, earlier_analyses: [] }} view={view} />
+        <ChangedNote since={since}>
+          {e.claim ? (
+            <>
+              {after.length > 1 && after.map((h) => historyEntry(claims, now, h))}
+              At the time: {e.available_then ? <>{clinicalValue(claims[e.claim], e)}<Cite id={e.claim} /></> : e.then_note?.text}
+            </>
+          ) : (
+            <>At the time: {e.missing?.text}</>
+          )}
+        </ChangedNote>
+      </span>
+    );
+  }
+  if (!e.claim) {
+    return (
+      <span className="block">
+        {label}
+        <span className="text-slate-500">{e.missing?.text}</span>
+      </span>
+    );
+  }
+  if (mode === "then" && !e.available_then) {
+    return (
+      <span className="block">
+        {label}
+        <span className="text-slate-500">{e.then_note?.text}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="block">
+      {label}
+      <ResultValue x={e} view={view} />
+      {mode === "today" && !e.available_then && (
+        <span className="ml-1 rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Changed since {since}: published {monthLabel(e.available_from)}</span>
+      )}
+      <ResultMeta x={e} view={view} />
+    </span>
+  );
+}
+
+function TrialLine({ t }: { t: TrialSummary }) {
+  return (
+    <span className="text-slate-600 dark:text-slate-400">
+      {t.results}. Tests {t.drugs.join(", ")} ({t.phase}); primary endpoint: {t.primary_endpoint}.{" "}
+      <span title={t.recruiting_text}>Recruiting at the decision date: {t.recruiting}.</span>
+    </span>
+  );
+}
+
+function ResultsNote({ o }: { o: ReviewOption }) {
+  if (!o.results_note) return null;
+  return (
+    <span className="mb-1 block text-xs text-slate-600 dark:text-slate-400">
+      <TemplateText t={o.results_note} />
+      {!!o.results_missing?.length && (
+        <span className="block">
+          Missing from the record:{" "}
+          {o.results_missing.map((m, i) => (
+            <Fragment key={m}>
+              {i > 0 && ", "}
+              <a href={`#missing-${slug(m)}`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">{m}</a>
+            </Fragment>
           ))}
         </span>
       )}
-      {c.note && <span className="block text-[10.5px] leading-snug text-slate-500">{c.note}</span>}
     </span>
+  );
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+// "What it showed": one line per goal, the same measure for every option at this decision point (design 6.2).
+function ResultsBlock({ o, r, mode, view }: { o: ReviewOption; r: Review; mode: Mode; view: ViewMode }) {
+  const results = (mode === "today" ? o.panel_today : o.panel).results;
+  if (o.trial_summary) return <TrialLine t={o.trial_summary} />;
+  if (!results.length) return <span className="text-slate-500">No results collected.</span>;
+  return (
+    <div>
+      <ResultsNote o={o} />
+      <ul className="space-y-1.5">
+        {r.goals.map((g) => {
+          const rows = results.filter((x) => x.goal === g.id);
+          if (!rows.length) return null;
+          return (
+            <li key={g.id} className="grid gap-x-3 sm:grid-cols-[9rem_1fr]">
+              <span className="text-xs font-semibold text-slate-500">{g.label}</span>
+              <span className="min-w-0 space-y-1">
+                {rows.map((x, i) => (
+                  <ResultView key={i} e={x} mode={mode} view={view} since={r.evidence_date_label} />
+                ))}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -242,7 +369,7 @@ function panelChanges(then: EvidencePanel, now: EvidencePanel) {
   };
 }
 
-function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOption; r: Review; rec: PatientRecord; mode: Mode; open: boolean; onToggle: () => void }) {
+function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: ReviewOption; r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; open: boolean; onToggle: () => void }) {
   const then = o.panel;
   const panel = mode === "today" ? o.panel_today : o.panel;
   const changed = mode === "today" ? panelChanges(then, o.panel_today) : null;
@@ -267,6 +394,16 @@ function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOptio
       </div>
       {open && (
       <dl className="divide-y divide-line dark:divide-slate-800">
+        {o.what_it_is && (
+          <PanelField label="What it is">
+            {o.what_it_is.text}
+            {o.what_it_is.page && (
+              <Link to={o.what_it_is.page} className="ml-1.5 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                About this option
+              </Link>
+            )}
+          </PanelField>
+        )}
         <PanelField label="FDA status">
           <span className="font-medium">{fda.status}</span>
           {fda.text && (
@@ -313,6 +450,9 @@ function EvidencePanelCard({ o, r, rec, mode, open, onToggle }: { o: ReviewOptio
         </PanelField>
         <PanelField label="Guideline status">
           <span className="text-slate-500">{guideline}</span>
+        </PanelField>
+        <PanelField label="What it showed">
+          <ResultsBlock o={o} r={r} mode={mode} view={view} />
         </PanelField>
         <PanelField label="Latest data">
           {latest.text ? <TemplateText t={latest.text} /> : <span className="text-slate-500">{latest.none}</span>}
@@ -383,8 +523,9 @@ const FDA_SHORT: Record<string, string> = {
 const shortLevel = (level: string) => level.replace(/ trial$| study$/, "").replace("(dose-comparison) ", "");
 
 // One row per option with the panel fields in short form; full wording on hover. Information only: no ranking.
-function GlanceGrid({ r, rec, mode, onPick }: { r: Review; rec: PatientRecord; mode: Mode; onPick: (id: string) => void }) {
+function GlanceGrid({ r, rec, mode, view, goal, onPick }: { r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void }) {
   const { claims } = useData();
+  if (goal !== "panel") return <GoalGrid r={r} mode={mode} view={view} goal={goal} onPick={onPick} />;
   return (
     <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
       <table className="w-full min-w-[640px] text-left text-xs">
@@ -457,6 +598,57 @@ function GlanceGrid({ r, rec, mode, onPick }: { r: Review; rec: PatientRecord; m
                 </td>
               </tr>
             );
+              })}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Every option's result for one goal, in the panel's order (FDA status, then strength, then latest data; never by result).
+function GoalGrid({ r, mode, view, goal, onPick }: { r: Review; mode: Mode; view: ViewMode; goal: string; onPick: (id: string) => void }) {
+  const g = r.goals.find((x) => x.id === goal)!;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line dark:border-slate-800">
+      <table className="w-full min-w-[560px] text-left text-xs">
+        <thead className="bg-soft text-[11px] text-slate-500 dark:bg-slate-900">
+          <tr>
+            <th className="w-48 px-3 py-2 font-medium">Option</th>
+            <th className="px-2 py-2 font-medium">{g.label}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.groups.map((grp) => (
+            <Fragment key={grp.id}>
+              <tr className="border-t border-line bg-soft/60 dark:border-slate-800 dark:bg-slate-900/60">
+                <td colSpan={2} className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{grp.label}</td>
+              </tr>
+              {grp.options.map((oid) => r.options.find((x) => x.id === oid)!).map((o) => {
+                const rows = (mode === "today" ? o.panel_today : o.panel).results.filter((x) => x.goal === goal);
+                return (
+                  <tr key={o.id} className={cx("border-t border-line align-top dark:border-slate-800", o.chosen && "bg-ai-50/40 dark:bg-ai-700/10")}>
+                    <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">
+                      <button onClick={() => onPick(o.id)} className="text-left hover:underline">{o.name}</button>
+                      {o.chosen && <span className="font-normal text-slate-500"> (chosen)</span>}
+                    </td>
+                    <td className="px-2 py-2 text-[13px]">
+                      {o.trial_summary ? (
+                        <TrialLine t={o.trial_summary} />
+                      ) : (
+                        <>
+                          <ResultsNote o={o} />
+                          <span className="block space-y-1.5">
+                            {rows.map((x, i) => (
+                              <ResultView key={i} e={x} mode={mode} view={view} since={r.evidence_date_label} />
+                            ))}
+                          </span>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
               })}
             </Fragment>
           ))}
@@ -572,6 +764,7 @@ export function ReviewPage() {
   }, [view]);
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [showOthers, setShowOthers] = useState(false);
+  const [goal, setGoal] = useState("panel");
   const rec = get(id);
   const r = reviews.decision_points.find((x) => x.id === dp);
   const facets = useMemo(() => (rec && dp ? chipsFromFacets(searchFacets(rec, dp)) : []), [rec, dp]);
@@ -579,7 +772,6 @@ export function ReviewPage() {
   if (!rec.hasReviews || !r) return <Navigate to={`/search?patient=${rec.id}&dp=${dp ?? ""}`} replace />;
   const chosen = r.options.find((o) => o.chosen)!;
   const others = r.options.filter((o) => !o.chosen);
-  const compareRows = r.options.filter((o) => Object.values(o.cells).some((c) => c.claim));
   const fields = allFields(rec);
   const seedFields = allFields({ ...vault, id: rec.id, hasReviews: true });
   const missing = r.missing_data.filter((m) => {
@@ -682,9 +874,27 @@ export function ReviewPage() {
           <div className="mt-2">
             <StandsOutList items={r.stands_out} onToday={showToday} />
           </div>
-          <p className="mt-3 text-xs text-slate-500">Sorted by strength of evidence, not by which is best. Options are in two groups, drug treatments and care that isn't a drug treatment. Select a row to open its details.</p>
+          <p className="mt-3 text-xs text-slate-500">Sorted by FDA status, then strength of evidence, then latest data, not by which is best or by result size. Options are in two groups, drug treatments and care that isn't a drug treatment. Select an option to open its details.</p>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Show">
+              <span className="mr-1 text-xs text-slate-500">Show:</span>
+              {[{ id: "panel", label: "Where each option stood" }, ...r.goals].map((g) => (
+                <button
+                  key={g.id}
+                  onClick={() => setGoal(g.id)}
+                  aria-pressed={goal === g.id}
+                  className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", goal === g.id ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+            {goal !== "panel" && (
+              <Segmented value={prefs.view} onChange={(v) => prefs.set("view", v)} options={[{ id: "plain", label: "Plain" }, { id: "clinical", label: "Clinical" }]} />
+            )}
+          </div>
           <div className="mt-1.5">
-            <GlanceGrid r={r} rec={rec} mode={mode} onPick={openCard} />
+            <GlanceGrid r={r} rec={rec} mode={mode} view={prefs.view} goal={goal} onPick={openCard} />
           </div>
           <div className="mt-3">
             <Notice tone="amber" title="Results come from different trials and are not directly comparable.">
@@ -699,7 +909,7 @@ export function ReviewPage() {
               <ol className="mt-2 space-y-2">
                 {g.options.map((id) => {
                   const o = r.options.find((x) => x.id === id)!;
-                  return <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} open={isOpen(o)} onToggle={() => toggle(o)} />;
+                  return <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} view={prefs.view} open={isOpen(o)} onToggle={() => toggle(o)} />;
                 })}
               </ol>
             </div>
@@ -772,37 +982,6 @@ export function ReviewPage() {
         <h2 className="mt-6 mb-2 text-base font-semibold">What was chosen</h2>
         <OptionCard o={chosen} mode={mode} rec={rec} dp={r.id} />
 
-        <h2 className="mt-6 mb-2 text-base font-semibold">How the options compared</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="border-b border-line text-xs text-slate-500 dark:border-slate-800">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Option</th>
-                {r.metrics.map((m) => (
-                  <th key={m.id} className="py-2 pr-3 font-medium">
-                    {m.aid ? <Aid id={m.aid}>{term(prefs.vocabulary, METRIC_TERM[m.id])}</Aid> : term(prefs.vocabulary, METRIC_TERM[m.id])}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {compareRows.map((o) => (
-                <tr key={o.id} className={cx("border-b border-line align-top last:border-0 dark:border-slate-800", o.chosen && "bg-ai-50/40 dark:bg-ai-700/10")}>
-                  <td className="py-2.5 pr-3 font-medium">{o.name}</td>
-                  {r.metrics.map((m) => (
-                    <td key={m.id} className="py-2.5 pr-3">
-                      <Cell c={o.cells[m.id]} mode={mode} since={r.evidence_date_label} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="mt-2 text-xs text-slate-500">
-          Each row comes from a different study, so results are not directly comparable. <Aid id="not-comparable" />
-        </p>
-
         <h2 className="mt-6 mb-2 text-base font-semibold">Other options at the time</h2>
         <button onClick={() => setShowOthers(!showOthers)} aria-expanded={showOthers} className="btn-outline !py-1 text-xs">
           <ListChecks className="h-3.5 w-3.5" /> {showOthers ? "Hide" : "Show"} details for {others.length} other options
@@ -845,7 +1024,7 @@ export function ReviewPage() {
         {missing.length ? (
           <ul className="grid gap-2 md:grid-cols-2">
             {missing.map((m) => (
-              <li key={m.field} className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-sm dark:border-amber-800 dark:bg-amber-900/10">
+              <li key={m.field} id={`missing-${slug(m.field)}`} className="scroll-mt-20 rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-sm dark:border-amber-800 dark:bg-amber-900/10">
                 <div className="font-medium">{m.field}</div>
                 <div className="text-xs text-slate-600 dark:text-slate-400">
                   {m.why ?? "Not recorded"}

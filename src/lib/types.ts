@@ -401,19 +401,57 @@ export interface Vault {
   audit_log: { at: string; actor: string; action: string; detail: string }[];
 }
 
-export interface ReviewCell {
-  claim?: string;
-  selector?: string | null;
+// The same analysis across data cut-offs, for the separate "What is known today" view.
+export interface ResultHistory {
+  claim: string;
+  changed: boolean;
+  history: { claim: string; cutoff: string | null; available_from: string; then: boolean }[];
+}
+
+export type MissingReason = "not-applicable" | "not-yet-published" | "not-mature" | "not-reported" | "not-collected";
+
+// One option's result for one goal (design 6.2, "What it showed"). Every number comes from the claim; `template` is the
+// plain-language sentence, `selector`/`fmt` give the clinical value.
+export interface ReviewResult {
+  goal: string;
+  label: string | null;
+  claim: string | null;
+  missing?: { reason: MissingReason; text: string };
+  selector?: string;
   fmt?: string;
+  measure?: string;
+  measure_label?: string;
+  template?: string;
+  kind?: "rate" | "hr" | "median" | "score";
+  trial?: string | null;
+  phase?: string | null;
+  population?: string | null;
+  comparator?: string | null;
+  n?: number | null;
+  // "trial" when the count is the whole trial's enrollment because the source gives no count for this group.
+  n_source?: "arm" | "population" | "trial" | null;
+  dose?: string | null;
+  cutoff?: string | null;
   available_then?: boolean;
   available_from?: string | null;
-  note?: string | null;
-  missing?: string;
   // The most recent data cut-off public at the decision date, and older analyses that were public then.
   cutoff_label?: string | null;
   earlier_analyses?: { claim: string; cutoff: string | null; cutoff_label: string; available_from: string | null }[];
-  // The same analysis across data cut-offs, for the separate "What is known today" view.
-  today?: { claim: string; changed: boolean; history: { claim: string; cutoff: string | null; available_from: string; then: boolean }[] } | null;
+  flags?: { different: string | null; small: number | null };
+  // Quotes both arms of a trial (care added to treatment, radiosurgery); the template is shown in both views.
+  both_arms?: boolean;
+  then_note?: { reason: MissingReason; text: string };
+  today?: ResultHistory | null;
+  today_entry?: ReviewResult;
+}
+
+export interface TrialSummary {
+  drugs: string[];
+  phase: string;
+  primary_endpoint: string;
+  recruiting: string;
+  recruiting_text: string;
+  results: string;
 }
 
 export interface StandsOut {
@@ -438,7 +476,11 @@ export interface ReviewOption {
   window?: { status: string; text: string; registry_status_today: string; start: string; primary_completion: string; countries: string[]; us_sites: boolean; sites: number };
   eligibility?: { claim: string; criterion: string; list: string; result: string; why: string }[];
   availability?: string;
-  cells: Record<string, ReviewCell>;
+  what_it_is?: { text: string; page: string | null } | null;
+  trial_summary?: TrialSummary | null;
+  // Which result applies depends on a test result; the note says so and the missing items are linked.
+  results_note?: string | null;
+  results_missing?: string[];
   panel: EvidencePanel;
   panel_today: EvidencePanel;
   group: "drug" | "nondrug";
@@ -475,6 +517,7 @@ export interface EvidencePanel {
   strength: { level: string | null; rank: number; text?: string; claim?: string; trial?: string | null; patients?: number | null; patients_source?: { claim?: string; trial?: string } | null };
   head_to_head: { items: { with: string; claim: string; text: string }[]; text: string | null };
   guideline: string;
+  results: ReviewResult[];
   latest: { date: string | null; claim: string | null; text: string | null; none: string | null };
   fit: {
     eligibility: { claim: string; criterion: string; list: string; result: string; why: string }[];
@@ -505,7 +548,8 @@ export interface Review {
   facets: string[];
   line_facet: string;
   chosen_drug: string;
-  metrics: { id: string; label: string; aid: string | null }[];
+  goals: { id: string; label: string; measure: string | null }[];
+  excluded: { drug: string; reason: string }[];
   options: ReviewOption[];
   bullets: string[];
   known_today: { claim: string; why: string; available_from: string }[];
