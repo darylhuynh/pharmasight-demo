@@ -35,7 +35,7 @@ export function SearchBox({ initial = "" }: { initial?: string }) {
         onChange={(e) => setQ(e.target.value)}
         placeholder="Search treatments, trials, and results"
         aria-label="Search"
-        className="w-full rounded-full bg-[#eaedef] py-2 pl-10 pr-4 text-sm text-slate-900 outline-none ring-brand-500 placeholder:text-slate-500 hover:bg-[#e2e7e9] focus:bg-white focus:ring-2 dark:bg-slate-800 dark:text-white"
+        className="w-full rounded-full bg-[#eaedef] py-2 pl-10 pr-4 text-sm text-slate-900 outline-none ring-brand-500 placeholder:text-slate-500 hover:bg-[#e2e7e9] focus:bg-white focus:ring-2 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-400 dark:hover:bg-slate-700 dark:focus:bg-slate-900"
       />
     </form>
   );
@@ -185,7 +185,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => setDrawer(false), [loc.pathname, loc.search]);
   return (
     <div className="min-h-screen pb-14 lg:pb-0">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 dark:focus:bg-slate-900">
         Skip to content
       </a>
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4 dark:border-slate-800 dark:bg-[#0b1416]">
