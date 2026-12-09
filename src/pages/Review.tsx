@@ -788,7 +788,7 @@ function FamilyNotes({ rec, index }: { rec: PatientRecord; index: number }) {
 
 export function ReviewPage() {
   const { id = "mom", dp } = useParams();
-  const { claims, app } = useData();
+  const { claims, app, vocabulary } = useData();
   const allReviews = useLoaded("reviews");
   const seeds = useLoaded("vault");
   const { get } = usePatients();
@@ -809,7 +809,7 @@ export function ReviewPage() {
   const reviews = rec ? allReviews[rec.id] : undefined;
   const seed = rec ? seeds.find((s) => s.id === rec.id) : undefined;
   const r = reviews?.decision_points.find((x) => x.id === dp);
-  const facets = useMemo(() => (rec && dp ? chipsFromFacets(searchFacets(rec, dp)) : []), [rec, dp]);
+  const facets = useMemo(() => (rec && dp ? chipsFromFacets(searchFacets(rec, dp), vocabulary) : []), [rec, dp, vocabulary]);
   if (!rec) return <NotFound />;
   if (!rec.hasReviews || !reviews || !seed || !r) return <Navigate to={`/search?patient=${rec.id}&dp=${dp ?? ""}`} replace />;
   const chosen = r.options.find((o) => o.chosen)!;

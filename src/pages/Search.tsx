@@ -547,15 +547,15 @@ export function SearchPage() {
   const [overrideDraft, setOverrideDraft] = useState(override);
   useEffect(() => setOverrideDraft(override), [override]);
 
-  const base = useMemo(() => (rec ? null : interpret(q)), [q, rec]);
+  const base = useMemo(() => (rec ? null : interpret(q, data.vocabulary)), [q, rec, data.vocabulary]);
   const profile = useMemo(() => (rec ? profileSearch(rec, dp) : null), [rec, dp]);
   // The user's own words win over the profile; only details they actually typed are applied.
   const overrideFacets = useMemo<QueryFacets>(() => {
     if (!override) return {};
-    const f = { ...interpret(override).facets };
+    const f = { ...interpret(override, data.vocabulary).facets };
     delete f.area;
     return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as QueryFacets;
-  }, [override]);
+  }, [override, data.vocabulary]);
   const source = useMemo<Partial<Record<FacetKey, FacetSource>>>(() => {
     const out = { ...(profile?.source ?? {}) };
     for (const k of Object.keys(overrideFacets) as FacetKey[]) out[k] = "you";
@@ -589,8 +589,8 @@ export function SearchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, pid, dp]);
 
-  const chips: Chip[] = useMemo(() => (!edited && base ? base.chips : chipsFromFacets(facets)), [edited, base, facets]);
-  const prompts = useMemo(() => (edited || !base ? promptsFor(facets) : base.prompts), [edited, base, facets]);
+  const chips: Chip[] = useMemo(() => (!edited && base ? base.chips : chipsFromFacets(facets, data.vocabulary)), [edited, base, facets, data.vocabulary]);
+  const prompts = useMemo(() => (edited || !base ? promptsFor(facets, data.vocabulary) : base.prompts), [edited, base, facets, data.vocabulary]);
   const safety = base?.intent === "safety" && !safetyOff;
   const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : q, confidence), [data.index, facets, q, rec, override, confidence]);
   const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;

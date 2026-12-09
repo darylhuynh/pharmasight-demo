@@ -1,7 +1,9 @@
 import type { FacetKey, QueryFacets } from "./match";
-import type { LineKey } from "./types";
+import type { LineKey, SearchVocabulary, VocabularyEntry } from "./types";
 
-// Design 5.1 steps 1-5: normalize, recognize terms, classify intent, show editable chips.
+// Design 5.1 steps 1-5 and 5.6: normalize, recognize terms, classify intent, show editable chips. Cancer types, sub-types
+// and treatments come from the vocabulary generated from NCI Thesaurus and RxNorm (vocabulary.json); the patterns here
+// cover only phrasing no terminology carries: line of therapy wording, stage, age and sex, ancestry, location, intent, goal.
 export type Intent = "learn" | "trials" | "safety" | "compare" | "plan" | "review";
 
 export interface Chip {
@@ -27,31 +29,80 @@ export interface Interpretation {
   goal?: "feel_better" | "live_longer" | "shrink" | "control" | "cure";
 }
 
-const DRUGS: [RegExp, string, string][] = [
-  [/\b(alectinib|alecensa)\b/, "alectinib", "Alectinib (Alecensa)"],
-  [/\b(lorlatinib|lorbrena)\b/, "lorlatinib", "Lorlatinib (Lorbrena)"],
-  [/\b(trastuzumab deruxtecan|enhertu|t-?dxd|ds-?8201a?)\b/, "trastuzumab-deruxtecan", "Trastuzumab deruxtecan (Enhertu)"],
-  [/\b(brigatinib|alunbrig)\b/, "brigatinib", "Brigatinib (Alunbrig)"],
-  [/\b(crizotinib|xalkori)\b/, "crizotinib", "Crizotinib (Xalkori)"],
-  [/\b(neladalkib|nvl-?655)\b/, "neladalkib", "Neladalkib (NVL-655)"],
-  [/\b(chemo|chemotherapy|pemetrexed|carboplatin|cisplatin|platinum)\b/, "chemo", "Platinum-pemetrexed chemotherapy"],
-  [/\b(palliative|hospice|comfort care|supportive care)\b/, "palliative", "Palliative care"],
-  [/\b(radiosurgery|srs|gamma knife|whole[- ]brain|radiation)\b/, "brain-radiation", "Brain radiation"],
-];
+interface Term {
+  re: RegExp;
+  entry: VocabularyEntry;
+  length: number;
+}
 
-const LINE_DRUGS: Record<string, [LineKey, string]> = {
-  alectinib: ["after-alectinib", "After alectinib"],
-  alecensa: ["after-alectinib", "After alectinib"],
-  lorlatinib: ["after-lorlatinib", "After lorlatinib"],
-  lorbrena: ["after-lorlatinib", "After lorlatinib"],
-  crizotinib: ["after-crizotinib", "After crizotinib"],
-  xalkori: ["after-crizotinib", "After crizotinib"],
+interface Compiled {
+  terms: Term[];
+  lineDrugs: { entry: VocabularyEntry; re: RegExp }[];
+}
+
+const AFTER_WORDS = "progress(?:ed|ion|ing)?|failed|failure|after|post|resistant to|resistance to|stopped working on|grew on|relapsed on|refractory to";
+
+// A synonym as a pattern: spaces match spaces or hyphens, hyphens are optional ("t-dxd", "tdxd"), whole words only.
+export function termPattern(term: string): string {
+  return term
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/-/g, "[\\s-]*")
+    .replace(/ /g, "[\\s-]+");
+}
+
+export const bounded = (alts: string) => new RegExp(`(?<![a-z0-9])(?:${alts})(?![a-z0-9])`);
+
+const cache = new WeakMap<SearchVocabulary, Compiled>();
+
+function compile(vocab: SearchVocabulary): Compiled {
+  const hit = cache.get(vocab);
+  if (hit) return hit;
+  const terms = vocab.entries
+    .flatMap((entry) => entry.synonyms.map((s) => ({ re: bounded(termPattern(s)), entry, length: s.length })))
+    .sort((a, b) => b.length - a.length);
+  // "Progressed on alectinib" is a line of therapy, for each drug that has a line key (after-<drug>) in the evidence.
+  const lineDrugs = vocab.entries
+    .filter((e) => e.facet === "drug" && vocab.line_keys.includes(`after-${e.value}`))
+    .map((entry) => {
+      const alts = [...entry.synonyms].sort((a, b) => b.length - a.length).map(termPattern).join("|");
+      return { entry, re: new RegExp(`(?<![a-z0-9])(?:${AFTER_WORDS})\\s+(?:on\\s+|to\\s+|with\\s+)?(?:${alts})(?![a-z0-9])`) };
+    });
+  const out = { terms, lineDrugs };
+  cache.set(vocab, out);
+  return out;
+}
+
+const entryOf = (vocab: SearchVocabulary, facet: VocabularyEntry["facet"], value?: string) =>
+  vocab.entries.find((e) => e.facet === facet && (value === undefined || e.value === value));
+const plainName = (e: VocabularyEntry) => e.label.replace(/\s*\(.*\)$/, "");
+const lineLabel = (e: VocabularyEntry) => `After ${plainName(e).toLowerCase()}`;
+const diseaseLabel = (vocab: SearchVocabulary, f: QueryFacets) => {
+  const d = entryOf(vocab, "disease", f.disease);
+  return d ? (f.histology ? d.label : `${d.label}, any type`) : f.disease ?? "";
 };
 
-const AFTER = /\b(progress(?:ed|ion|ing)?|failed|failure|after|post|resistant to|resistance to|stopped working on|grew on|relapsed on|refractory to)\s+(?:on\s+|to\s+|with\s+)?(alectinib|alecensa|lorlatinib|lorbrena|crizotinib|xalkori)\b/;
+export interface Found {
+  entry: VocabularyEntry;
+  from: string;
+  at: number;
+}
 
-export function interpret(raw: string, persona: "caregiver" | "clinician" | "student" = "caregiver"): Interpretation {
-  let text = ` ${raw.toLowerCase().replace(/[,;]/g, " ").replace(/\s+/g, " ")} `;
+// Vocabulary terms in text, longest first; each matched span is blanked so "non-small cell" is never also "small cell".
+export function readConcepts(text: string, vocab: SearchVocabulary): { found: Found[]; rest: string } {
+  const found: Found[] = [];
+  let rest = text;
+  for (const t of compile(vocab).terms) {
+    for (let m = t.re.exec(rest); m; m = t.re.exec(rest)) {
+      found.push({ entry: t.entry, from: m[0].trim(), at: m.index });
+      rest = `${rest.slice(0, m.index)}${" ".repeat(m[0].length)}${rest.slice(m.index + m[0].length)}`;
+    }
+  }
+  return { found, rest };
+}
+
+export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregiver" | "clinician" | "student" = "caregiver"): Interpretation {
+  const { lineDrugs } = compile(vocab);
+  let text = ` ${raw.toLowerCase().replace(/[,;()]/g, " ").replace(/\s+/g, " ")} `;
   const f: QueryFacets = {};
   const chips: Chip[] = [];
   const notes: string[] = [];
@@ -59,24 +110,34 @@ export function interpret(raw: string, persona: "caregiver" | "clinician" | "stu
   let goal: Interpretation["goal"];
 
   const take = (re: RegExp) => {
-    const m = text.match(re);
-    if (m) text = text.replace(m[0], " ");
+    const m = re.exec(text);
+    if (m) text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
     return m;
   };
 
   // Line of therapy first, so "progressed on alectinib" is not read as "alectinib is the treatment of interest".
-  const after = take(AFTER);
-  if (after) {
-    const [line, label] = LINE_DRUGS[after[2]];
-    f.line = line;
-    chips.push({ facet: "line", label, from: after[0].trim() });
-  } else if (take(/\b(first[- ]line|newly diagnosed|untreated|treatment[- ]na[iï]ve|first treatment|just diagnosed)\b/)) {
-    f.line = "first-line";
-    chips.push({ facet: "line", label: "First treatment" });
-  } else if (take(/\b(previously treated|second[- ]line|third[- ]line|progressed|progression|relapsed|stopped working|resistance)\b/)) {
-    f.line = "after-any";
-    chips.push({ facet: "line", label: "After earlier treatment" });
+  for (const { entry, re } of lineDrugs) {
+    const m = take(re);
+    if (m) {
+      f.line = `after-${entry.value}` as LineKey;
+      chips.push({ facet: "line", label: lineLabel(entry), from: m[0].trim() });
+      break;
+    }
   }
+  if (!f.line) {
+    if (take(/\b(first[- ]line|newly diagnosed|untreated|treatment[- ]na[iï]ve|first treatment|just diagnosed)\b/)) {
+      f.line = "first-line";
+      chips.push({ facet: "line", label: "First treatment" });
+    } else if (take(/\b(previously treated|second[- ]line|third[- ]line|progressed|progression|relapsed|stopped working|resistance)\b/)) {
+      f.line = "after-any";
+      chips.push({ facet: "line", label: "After earlier treatment" });
+    }
+  }
+
+  const read = readConcepts(text, vocab);
+  const found = read.found;
+  text = read.rest;
+  const first = (facet: VocabularyEntry["facet"]) => found.filter((x) => x.entry.facet === facet).sort((a, b) => a.at - b.at)[0];
 
   const brain = take(/\b(brain (?:mets|metastases|metastasis|tumou?rs?|spread)|cns (?:mets|metastases|disease)?|intracranial|leptomeningeal|brain)\b/);
   if (brain) {
@@ -84,53 +145,34 @@ export function interpret(raw: string, persona: "caregiver" | "clinician" | "stu
     chips.push({ facet: "brain", label: "Brain metastases", from: brain[0].trim() });
   }
 
-  for (const [re, id, label] of DRUGS) {
-    const m = take(re);
-    if (m && !f.drug) {
-      f.drug = id;
-      chips.push({ facet: "drug", label, from: m[0].trim() });
-    }
+  const drug = first("drug");
+  if (drug) {
+    f.drug = drug.entry.value;
+    chips.push({ facet: "drug", label: drug.entry.label, from: drug.from });
   }
-
-  const alk = take(/\b(alk\+|alk[- ]?positive|alk[- ]rearranged|alk fusion|eml4-alk|alk)(?=\s|$)/);
-  if (alk) {
-    f.biomarker = "alk";
-    chips.push({ facet: "biomarker", label: "ALK-positive", from: alk[0].trim() });
-  } else if (take(/\b(her2|erbb2)[- ]?(mutant|mutation|mutated|mut)\b|\berbb2\b/)) {
-    f.biomarker = "her2mut";
-    chips.push({ facet: "biomarker", label: "HER2-mutant" });
-  } else if (take(/\bher2[- ]?(positive|\+|ihc ?3\+?|3\+|overexpress\w*)/)) {
-    f.biomarker = "her2ihc3";
-    chips.push({ facet: "biomarker", label: "HER2-positive (IHC 3+)" });
-  } else if (take(/\bher2\b/)) {
-    f.biomarker = "her2";
-    chips.push({ facet: "biomarker", label: "HER2 (any)" });
-  } else if (take(/\begfr\b/)) {
-    f.biomarker = "egfr";
-    chips.push({ facet: "biomarker", label: "EGFR-mutant" });
+  // One sub-type per search; the vocabulary lists the specific ones before the broader ones.
+  const bio = vocab.entries.filter((e) => e.facet === "biomarker").map((e) => found.find((x) => x.entry === e)).find(Boolean);
+  if (bio) {
+    f.biomarker = bio.entry.value;
+    chips.push({ facet: "biomarker", label: bio.entry.label, from: bio.from });
   }
-
-  if (take(/\b(nsclc|non[- ]small[- ]cell(?: lung)?(?: cancer)?|non[- ]small cell|adenocarcinoma)\b/)) {
-    f.histology = "nsclc";
-    f.disease = "lung";
-    chips.push({ facet: "histology", label: "Non-small cell (NSCLC)" });
-  } else if (take(/\b(sclc|small[- ]cell(?: lung)?(?: cancer)?)\b/)) {
-    f.histology = "sclc";
-    f.disease = "lung";
-    chips.push({ facet: "histology", label: "Small cell (SCLC)" });
+  const hist = first("histology");
+  if (hist) {
+    f.histology = hist.entry.value;
+    chips.push({ facet: "histology", label: hist.entry.label, from: hist.from });
   }
-  if (take(/\blung(?: cancer)?\b/) || f.histology) {
-    f.disease = "lung";
-    if (!chips.some((c) => c.facet === "disease")) {
-      chips.push({ facet: "disease", label: f.histology ? "Lung cancer" : "Lung cancer, any type" });
-    }
+  const disease = first("disease");
+  if (disease || hist) {
+    f.disease = (disease?.entry ?? entryOf(vocab, "disease"))!.value as QueryFacets["disease"];
+    chips.push({ facet: "disease", label: diseaseLabel(vocab, f), from: disease?.from });
   }
-  if (take(/\b(oncology|cancer|tumou?r|carcinoma)\b/) || f.disease) {
+  if (first("area") || f.disease) {
     f.area = true;
-    chips.unshift({ facet: "area", label: "Oncology" });
+    chips.unshift({ facet: "area", label: entryOf(vocab, "area")?.label ?? "Oncology" });
   }
 
   const stage = take(/\b(stage (?:iv|4)|metastatic|advanced|spread|widespread|mets)\b/);
+  if (stage) take(/\bstage (?:iv|4)\b/);
   if (stage || f.brain) {
     f.stage = "metastatic";
     chips.push({ facet: "stage", label: "Metastatic (stage IV)", from: stage?.[0].trim() });
@@ -174,39 +216,24 @@ export function interpret(raw: string, persona: "caregiver" | "clinician" | "stu
 
   const unrecognized = text.split(" ").filter((w) => w.length > 2 && /[a-z]/.test(w));
 
-  // Refinement prompts (SRCH-12). Never infer a sub-type from demographics (SRCH-16).
-  const prompts: Prompt[] = [];
-  if (f.disease === "lung" && !f.histology && !f.biomarker) {
-    prompts.push({ facet: "histology", question: "Do you know the type?", options: [{ label: "Non-small cell", value: "nsclc" }, { label: "Small cell", value: "sclc" }] });
-  }
-  if ((f.histology === "nsclc" || f.disease === "lung") && !f.biomarker) {
-    prompts.push({ facet: "biomarker", question: "Has the tumor been tested for genetic changes?", options: [{ label: "ALK", value: "alk" }, { label: "EGFR", value: "egfr" }, { label: "HER2 mutation", value: "her2mut" }] });
-    if (f.ancestry) notes.push("Some genetic sub-types are more common in some populations, but we did not assume one from ancestry. Add a test result to narrow the results.");
-  }
-  if (f.biomarker === "her2") {
-    prompts.push({ facet: "biomarker", question: "Which HER2 result?", options: [{ label: "HER2 mutation", value: "her2mut" }, { label: "HER2 IHC 3+", value: "her2ihc3" }] });
-  }
-  if (f.disease && !f.stage) {
-    prompts.push({ facet: "stage", question: "Stage?", options: [{ label: "Early (after surgery)", value: "resected" }, { label: "Metastatic", value: "metastatic" }] });
-  }
-  if (f.biomarker === "alk" && f.stage === "metastatic" && !f.line) {
-    prompts.push({ facet: "line", question: "Prior treatment?", options: [{ label: "None yet", value: "first-line" }, { label: "After alectinib", value: "after-alectinib" }, { label: "After lorlatinib", value: "after-lorlatinib" }] });
-  }
-
-  return { facets: f, intent, chips, prompts, notes, unrecognized, goal };
+  // Never infer a sub-type from demographics (SRCH-16).
+  if (f.disease && !f.biomarker && f.ancestry) notes.push("Some genetic sub-types are more common in some populations, but we did not assume one from ancestry. Add a test result to narrow the results.");
+  return { facets: f, intent, chips, prompts: promptsFor(f, vocab), notes, unrecognized, goal };
 }
 
-export function chipsFromFacets(f: QueryFacets): Chip[] {
+export function chipsFromFacets(f: QueryFacets, vocab: SearchVocabulary): Chip[] {
   const out: Chip[] = [];
-  if (f.area) out.push({ facet: "area", label: "Oncology" });
-  if (f.disease) out.push({ facet: "disease", label: f.histology ? "Lung cancer" : "Lung cancer, any type" });
-  if (f.histology) out.push({ facet: "histology", label: f.histology === "nsclc" ? "Non-small cell (NSCLC)" : "Small cell (SCLC)" });
-  const bio: Record<string, string> = { alk: "ALK-positive", her2mut: "HER2-mutant", her2ihc3: "HER2-positive (IHC 3+)", her2: "HER2 (any)", egfr: "EGFR-mutant" };
-  if (f.biomarker) out.push({ facet: "biomarker", label: bio[f.biomarker] });
-  if (f.drug) out.push({ facet: "drug", label: DRUGS.find((d) => d[1] === f.drug)?.[2] ?? f.drug });
+  const label = (facet: VocabularyEntry["facet"], value?: string) => (value ? entryOf(vocab, facet, value)?.label ?? value : "");
+  if (f.area) out.push({ facet: "area", label: entryOf(vocab, "area")?.label ?? "Oncology" });
+  if (f.disease) out.push({ facet: "disease", label: diseaseLabel(vocab, f) });
+  if (f.histology) out.push({ facet: "histology", label: label("histology", f.histology) });
+  if (f.biomarker) out.push({ facet: "biomarker", label: label("biomarker", f.biomarker) });
+  if (f.drug) out.push({ facet: "drug", label: label("drug", f.drug) });
   if (f.stage) out.push({ facet: "stage", label: f.stage === "metastatic" ? "Metastatic (stage IV)" : "Early stage (after surgery)" });
-  const line: Record<string, string> = { "first-line": "First treatment", "after-alectinib": "After alectinib", "after-lorlatinib": "After lorlatinib", "after-crizotinib": "After crizotinib", "after-any": "After earlier treatment" };
-  if (f.line) out.push({ facet: "line", label: line[f.line] });
+  if (f.line) {
+    const after = f.line.startsWith("after-") ? entryOf(vocab, "drug", f.line.slice("after-".length)) : undefined;
+    out.push({ facet: "line", label: f.line === "first-line" ? "First treatment" : after ? lineLabel(after) : "After earlier treatment" });
+  }
   if (f.brain) out.push({ facet: "brain", label: "Brain metastases" });
   if (f.sex) out.push({ facet: "sex", label: f.sex === "female" ? "Woman" : "Man" });
   if (f.age) {
@@ -218,11 +245,26 @@ export function chipsFromFacets(f: QueryFacets): Chip[] {
   return out;
 }
 
-export function promptsFor(f: QueryFacets): Prompt[] {
+// Refinement prompts (SRCH-12), from the vocabulary: its cancer types, its top-level sub-types, the narrower sub-types
+// of a broad one (HER2 -> mutation or IHC 3+), and the drugs that have a line of therapy in the evidence.
+export function promptsFor(f: QueryFacets, vocab: SearchVocabulary): Prompt[] {
   const prompts: Prompt[] = [];
-  if (f.disease === "lung" && !f.histology && !f.biomarker) prompts.push({ facet: "histology", question: "Do you know the type?", options: [{ label: "Non-small cell", value: "nsclc" }, { label: "Small cell", value: "sclc" }] });
-  if (f.disease === "lung" && !f.biomarker) prompts.push({ facet: "biomarker", question: "Has the tumor been tested for genetic changes?", options: [{ label: "ALK", value: "alk" }, { label: "EGFR", value: "egfr" }, { label: "HER2 mutation", value: "her2mut" }] });
+  const option = (e: VocabularyEntry) => ({ label: e.short ?? e.label, value: e.value });
+  const of = (facet: VocabularyEntry["facet"]) => vocab.entries.filter((e) => e.facet === facet);
+  if (f.disease && !f.histology && !f.biomarker) prompts.push({ facet: "histology", question: "Do you know the type?", options: of("histology").map(option) });
+  if (f.disease && !f.biomarker) {
+    prompts.push({ facet: "biomarker", question: "Has the tumor been tested for genetic changes?", options: of("biomarker").filter((e) => !e.broader).map(option) });
+  }
+  const narrower = of("biomarker").filter((e) => f.biomarker && e.broader === f.biomarker);
+  if (narrower.length) {
+    const broad = entryOf(vocab, "biomarker", f.biomarker)!;
+    prompts.push({ facet: "biomarker", question: `Which ${broad.short ?? broad.label} result?`, options: narrower.map(option) });
+  }
   if (f.disease && !f.stage) prompts.push({ facet: "stage", question: "Stage?", options: [{ label: "Early (after surgery)", value: "resected" }, { label: "Metastatic", value: "metastatic" }] });
-  if (f.biomarker === "alk" && f.stage === "metastatic" && !f.line) prompts.push({ facet: "line", question: "Prior treatment?", options: [{ label: "None yet", value: "first-line" }, { label: "After alectinib", value: "after-alectinib" }, { label: "After lorlatinib", value: "after-lorlatinib" }] });
+  const short = f.biomarker ? entryOf(vocab, "biomarker", f.biomarker)?.short : undefined;
+  const lineDrugs = of("drug").filter((e) => vocab.line_keys.includes(`after-${e.value}`) && short && vocab.drug_classes[e.value]?.startsWith(`${short} `));
+  if (lineDrugs.length && f.stage === "metastatic" && !f.line) {
+    prompts.push({ facet: "line", question: "Prior treatment?", options: [{ label: "None yet", value: "first-line" }, ...lineDrugs.map((e) => ({ label: lineLabel(e), value: `after-${e.value}` as LineKey }))] });
+  }
   return prompts;
 }

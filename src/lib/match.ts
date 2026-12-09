@@ -4,8 +4,8 @@ import type { AgeFacet, Facets, LineKey, SearchDoc, SexFacet, Tier } from "./typ
 export interface QueryFacets {
   area?: boolean;
   disease?: "lung";
-  histology?: "nsclc" | "sclc";
-  biomarker?: "alk" | "her2mut" | "her2ihc3" | "her2" | "egfr";
+  histology?: string;
+  biomarker?: string;
   drug?: string;
   stage?: "metastatic" | "resected";
   line?: LineKey | "after-any";
@@ -51,7 +51,11 @@ export interface MatchResult {
   excludedReasons: string[];
 }
 
-const ALK_CLASS = new Set(["alectinib", "lorlatinib", "brigatinib", "crizotinib", "ceritinib", "neladalkib", "tri-611"]);
+// Drug class without the generation ("ALK inhibitor"), from the published vocabulary; set once the data has loaded.
+let CLASS_FAMILY: Record<string, string> = {};
+export function setDrugClasses(classes: Record<string, string>) {
+  CLASS_FAMILY = Object.fromEntries(Object.entries(classes).map(([k, v]) => [k, v.replace(/\s*\(.*\)$/, "")]));
+}
 
 function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: boolean } {
   if (!t) return { score: TIER_SCORE["not-stated"], tier: "not stated", excluded: false };
@@ -114,11 +118,12 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
       if (!f?.biomarkers) return hierarchy(0.6, "not stated");
       const b = f.biomarkers;
       const want = q.biomarker!;
-      const keys = want === "her2" ? ["her2mut", "her2ihc3"] : [want];
+      const keys = want === "her2" ? ["her2mut", "her2ihc3", "her2"] : [want];
       if (keys.some((k) => b[k] === "excluded")) {
         return { score: 0, tier: "excluded", reason: reasons.biomarker ?? "Excludes this biomarker", claim: claims.biomarker, excluded: true };
       }
       if (keys.some((k) => b[k] === "required")) return { score: 1, tier: "exact", claim: claims.biomarker };
+      if (want.startsWith("her2") && b.her2 === "required") return hierarchy(0.7, "broader", "Names HER2 without saying mutation or overexpression");
       const requiresOther = Object.values(b).includes("required");
       if (requiresOther) {
         if (want.startsWith("her2") && (b.her2mut === "required" || b.her2ihc3 === "required")) return hierarchy(0.3, "sibling", "Different HER2 result");
@@ -130,7 +135,8 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
       const drugs = new Set([doc.drug, ...(doc.drugs ?? [])].filter(Boolean) as string[]);
       if (drugs.size === 0) return hierarchy(0.6, "not stated");
       if (drugs.has(q.drug!)) return hierarchy(1, "exact");
-      if (ALK_CLASS.has(q.drug!) && [...drugs].some((d) => ALK_CLASS.has(d))) return hierarchy(0.3, "same class", "Another ALK inhibitor");
+      const family = CLASS_FAMILY[q.drug!];
+      if (family && [...drugs].some((d) => CLASS_FAMILY[d] === family)) return hierarchy(0.3, "same class", `Another ${family}`);
       return hierarchy(0, "unrelated");
     }
     case "stage": {

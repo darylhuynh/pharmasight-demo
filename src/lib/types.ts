@@ -215,6 +215,25 @@ export interface Drug {
   facets?: Facets;
 }
 
+// Design 5.6: concepts and synonyms generated from NCI Thesaurus and RxNorm by poc/pipeline/scope.py.
+export interface VocabularyEntry {
+  facet: "area" | "disease" | "histology" | "biomarker" | "drug";
+  value: string;
+  label: string;
+  short?: string;
+  broader?: string;
+  synonyms: string[];
+  sources: { ncit: string[]; rxnorm: string[] };
+}
+
+export interface SearchVocabulary {
+  generated_at: string;
+  scope: string;
+  line_keys: string[];
+  entries: VocabularyEntry[];
+  drug_classes: Record<string, string>;
+}
+
 export interface Trial {
   id: string;
   acronym: string | null;
@@ -224,6 +243,9 @@ export interface Trial {
   role: string;
   drugs: string[];
   facets: Facets | null;
+  // "vocabulary": collected by the scope rules and read from the registry entry, not reviewed by a curator.
+  facets_source: "curated" | "vocabulary";
+  criteria_omitted: { inclusion: number; exclusion: number } | null;
   sponsor: string;
   status: string;
   why_stopped: string | null;
@@ -272,6 +294,7 @@ export interface SearchDoc {
   title: string;
   subtitle?: string;
   facets: Facets | null;
+  facets_source?: "curated" | "vocabulary";
   requires?: string;
   headline?: string;
   statement?: string;
@@ -584,6 +607,7 @@ export interface AppData {
   trials: Record<string, Trial>;
   publications: Record<string, Publication>;
   index: SearchDoc[];
+  vocabulary: SearchVocabulary;
   feed: { generated_at: string; items: FeedItem[]; trials_total: number };
   sources: SourceInfo[];
   ingestion: { runs: { run_id: string; started_at: string; finished_at: string; duration_s: number; mode: string; status: string; per_source: Record<string, Record<string, number>>; failures: { id: string; url?: string; error: string }[] }[]; documents: { id: string; source: string; url: string; retrieved_at: string; sha256: string; bytes: number; path: string; content_type: string; original_sha256?: string; approval_date?: string }[] };

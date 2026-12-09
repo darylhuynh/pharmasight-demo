@@ -47,15 +47,6 @@ const STATUS: [string, string][] = [
   ["not recorded", "Not recorded"],
 ];
 
-const DRUGS: [string, string][] = [
-  ["alectinib", "Alectinib (Alecensa)"],
-  ["lorlatinib", "Lorlatinib (Lorbrena)"],
-  ["brigatinib", "Brigatinib (Alunbrig)"],
-  ["crizotinib", "Crizotinib (Xalkori)"],
-  ["trastuzumab-deruxtecan", "Trastuzumab deruxtecan (Enhertu)"],
-  ["chemo", "Platinum chemotherapy"],
-  ["other", "Other treatment"],
-];
 
 const RELATIONSHIPS = ["My mother", "My father", "My spouse or partner", "Myself", "Another family member", "A friend"];
 
@@ -232,6 +223,15 @@ function renumber(tx: Treatment[]): Treatment[] {
 }
 
 function TreatmentEditor({ value, onChange }: { value: Treatment[]; onChange: (t: Treatment[]) => void }) {
+  const { vocabulary } = useData();
+  // Treatments with an RxNorm identifier in the search vocabulary, then a free choice.
+  const DRUGS: [string, string][] = [
+    ...vocabulary.entries
+      .filter((e) => e.facet === "drug" && e.sources.rxnorm.length)
+      .map((e): [string, string] => [e.value, e.label])
+      .sort((a, b) => a[1].localeCompare(b[1])),
+    ["other", "Other treatment"],
+  ];
   const cls = "w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
   const upd = (i: number, patch: Partial<Treatment>) => onChange(renumber(value.map((t, j) => (j === i ? { ...t, ...patch } : t))));
   return (
@@ -305,7 +305,7 @@ function TreatmentEditor({ value, onChange }: { value: Treatment[]; onChange: (t
         </div>
       ))}
       <button
-        onClick={() => onChange(renumber([...value, { line: 0, decision_point: "", drug: "alectinib", display: "Alectinib (Alecensa)", regimen: "", start: "", stop: "", intent: "", best_response: "", stop_reason: "Still taking", status: "as entered" }]))}
+        onClick={() => onChange(renumber([...value, { line: 0, decision_point: "", drug: DRUGS[0][0], display: DRUGS[0][1], regimen: "", start: "", stop: "", intent: "", best_response: "", stop_reason: "Still taking", status: "as entered" }]))}
         className="btn-outline"
       >
         <Plus className="h-4 w-4" /> Add a treatment

@@ -36,7 +36,7 @@ function TrialSideEffects({ t }: { t: Trial }) {
           return (
             <li key={id}>
               {d?.side_effects || d?.key_facts?.side_effects ? (
-                <Link to={d.option ? `/option/${id}` : `/drug/${id}?tab=safety`} className="link">
+                <Link to={d.option ? `/option/${id}` : `/drug/${id}?tab=safety`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
                   {name}: known side effects from its FDA label →
                 </Link>
               ) : (
@@ -201,6 +201,11 @@ export function TrialPage() {
                 ))}
               </dl>
               <p className="mt-3 text-[11px] text-slate-500">Registry record last updated {monthLabel(t.dates.last_update)}; retrieved {dayLabel(t.retrieved_at.slice(0, 10))}.</p>
+              {t.facets_source === "vocabulary" && (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Included because it is open to enrollment and names a sub-type in scope. Not reviewed by a curator: how it matches a search was read from its registry title and conditions.
+                </p>
+              )}
             </SideCard>
             <SideEffectsPanel status={trialSideEffects(t)} />
             <Disclaimer />
@@ -281,6 +286,14 @@ export function TrialPage() {
                 </div>
               ))}
             </div>
+            {t.criteria_omitted && (t.criteria_omitted.inclusion > 0 || t.criteria_omitted.exclusion > 0) && (
+              <p className="text-sm">
+                Showing the first criteria only.{" "}
+                <a href={`${t.url}#participation-criteria`} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  {t.criteria_omitted.inclusion + t.criteria_omitted.exclusion} more on ClinicalTrials.gov
+                </a>
+              </p>
+            )}
             <p className="text-xs text-slate-500">
               Ages {t.eligibility.min_age ?? "any"} to {t.eligibility.max_age ?? "no upper limit"} · sex: {t.eligibility.sex?.toLowerCase()} · wording from ClinicalTrials.gov.
             </p>

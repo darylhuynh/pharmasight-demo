@@ -120,7 +120,7 @@ function FeedPost({ row }: { row: Ranked }) {
 }
 
 export function HomePage() {
-  const { feed } = useData();
+  const { feed, vocabulary } = useData();
   const prefs = usePrefs();
   const toast = useToast();
   const { get } = usePatients({ load: false });
@@ -131,18 +131,18 @@ export function HomePage() {
     () =>
       prefs.savedSearches.map((s) => {
         const rec = s.patient ? get(s.patient) : undefined;
-        const profile = rec ? chipsFromFacets(searchFacets(rec, s.dp)).map((c) => c.label).join(" ") : "";
+        const profile = rec ? chipsFromFacets(searchFacets(rec, s.dp), vocabulary).map((c) => c.label).join(" ") : "";
         return { label: s.label, q: `${profile} ${s.q}`.trim() };
       }),
-    [prefs.savedSearches, get],
+    [prefs.savedSearches, get, vocabulary],
   );
   const history = useMemo(() => prefs.history.filter((h) => !h.patient).slice(0, 10).map((h) => ({ label: h.q, q: h.q })), [prefs.history]);
 
   const rows = useMemo(() => {
-    const ranked = tab === "you" ? rankFeed(feed.items, saved, "Matches your saved search") : history.length ? rankFeed(feed.items, history, "Related to your search") : feed.items.map((item) => ({ item, score: 0, reason: null }));
+    const ranked = tab === "you" ? rankFeed(feed.items, saved, "Matches your saved search", vocabulary) : history.length ? rankFeed(feed.items, history, "Related to your search", vocabulary) : feed.items.map((item) => ({ item, score: 0, reason: null }));
     const kept = tab === "everywhere" && !history.length ? ranked : ranked.filter((r) => r.score > 0);
     return sortFeed(kept, sort).slice(0, 20);
-  }, [tab, feed, saved, history, sort]);
+  }, [tab, feed, saved, history, sort, vocabulary]);
 
   const recentToSave = prefs.history.filter((h) => !h.patient && !prefs.savedSearches.some((s) => s.q === h.q && !s.patient)).slice(0, 4);
 
