@@ -1,6 +1,6 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ExternalLink, FlaskConical } from "lucide-react";
-import { useData } from "../lib/data";
+import { Loading, useData, useTrial } from "../lib/data";
 import { CitationScope, dayLabel, monthLabel } from "../lib/claims";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { ClaimCard, Cite, References } from "../components/evidence";
@@ -142,8 +142,9 @@ function TrialSideEffects({ t }: { t: Trial }) {
 export function TrialPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
-  const { trials, claims, publications, claimList } = useData();
-  const t = id ? trials[id] : undefined;
+  const { claims, publications, claimList } = useData();
+  const { trial: t, loading } = useTrial(id);
+  if (loading) return <Loading full={false} label="Loading trial…" />;
   if (!t) return <NotFound />;
   const tab = (params.get("tab") as TabId) || "overview";
   const setTab = (v: TabId) => setParams((p) => { p.set("tab", v); return p; });

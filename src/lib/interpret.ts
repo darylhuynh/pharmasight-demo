@@ -268,3 +268,21 @@ export function promptsFor(f: QueryFacets, vocab: SearchVocabulary): Prompt[] {
   }
   return prompts;
 }
+
+export interface Coverage {
+  // Concepts in the search that the collected scope does not cover.
+  outside: VocabularyEntry[];
+  // The search names a broad disease of which the scope is one part, with no narrower concept.
+  partial: boolean;
+  scope: string;
+}
+
+// Coverage gating (SRCH-22): which searched concepts fall outside the collected scope.
+export function coverageOf(f: QueryFacets, vocab: SearchVocabulary): Coverage {
+  const named = ([["disease", f.disease], ["histology", f.histology], ["biomarker", f.biomarker], ["drug", f.drug]] as const)
+    .map(([facet, value]) => (value ? entryOf(vocab, facet, value) : undefined))
+    .filter((e): e is VocabularyEntry => !!e);
+  const outside = named.filter((e) => e.coverage === "outside");
+  const narrowed = named.some((e) => (e.facet === "histology" || e.facet === "biomarker") && e.coverage === "covered");
+  return { outside, partial: !outside.length && !!f.disease && !narrowed, scope: vocab.scope_name };
+}

@@ -4,7 +4,7 @@ import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
-import { chipsFromFacets, interpret, promptsFor, type Chip } from "../lib/interpret";
+import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, type Result } from "../lib/search";
 import { useSaved } from "../lib/saved";
@@ -13,7 +13,7 @@ import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, MatchReasons, References, TemplateText } from "../components/evidence";
-import { Badge, cx, Disclaimer, MatchPill, RELEVANCE_HELP, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
+import { Badge, cx, Disclaimer, MatchPill, Notice, RELEVANCE_HELP, TYPE_INFO, useClickOutside, useToast } from "../components/ui";
 import { KeyFacts } from "../components/KeyFacts";
 import { SearchWithin } from "../components/SearchWithin";
 import { SideEffectsBadge } from "../components/SideEffects";
@@ -592,6 +592,10 @@ export function SearchPage() {
   const chips: Chip[] = useMemo(() => (!edited && base ? base.chips : chipsFromFacets(facets, data.vocabulary)), [edited, base, facets, data.vocabulary]);
   const prompts = useMemo(() => (edited || !base ? promptsFor(facets, data.vocabulary) : base.prompts), [edited, base, facets, data.vocabulary]);
   const safety = base?.intent === "safety" && !safetyOff;
+  const coverage = useMemo(() => coverageOf(facets, data.vocabulary), [facets, data.vocabulary]);
+  const [closestAnyway, setClosestAnyway] = useState(false);
+  useEffect(() => setClosestAnyway(false), [facets]);
+  const gated = coverage.outside.length > 0 && !closestAnyway;
   const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : q, confidence), [data.index, facets, q, rec, override, confidence]);
   const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;
   const saveSpec = rec ? { q: override, patient: rec.id, dp, label: `${rec.patient.nickname} · ${dpTitle}${override ? ` + ${override}` : ""}` } : { q, label: q };
@@ -667,7 +671,7 @@ export function SearchPage() {
                 )}
               </SideCard>
             )}
-            <Findings results={outcome.results} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} />
+            {!gated && <Findings results={outcome.results} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} />}
             <Disclaimer />
           </>
         }
@@ -707,7 +711,7 @@ export function SearchPage() {
             const n = t.types.length ? outcome.results.filter((r) => t.types.includes(r.doc.type)).length : outcome.results.length;
             return (
               <button key={t.id} onClick={() => changeTab(t.id)} className={tab === t.id ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
-                {t.label} <span className="text-slate-400">{n}</span>
+                {t.label} {!gated && <span className="text-slate-400">{n}</span>}
               </button>
             );
           })}
@@ -777,7 +781,7 @@ export function SearchPage() {
             Compare ALK inhibitors side by side →
           </Link>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line px-3 pt-2.5 dark:border-slate-800">
+        <div className={cx("mt-3 flex flex-wrap items-center gap-1.5 border-t border-line px-3 pt-2.5 dark:border-slate-800", gated && "hidden")}>
           <span className="flex items-center gap-1 text-xs text-slate-500">
             <ListFilter className="h-3.5 w-3.5" /> Showing {list.ok.length + list.capped.length}
             {list.capped.length > 0 && ` (${list.ok.length} ${list.ok.length === 1 ? "match" : "matches"}, ${list.capped.length} not a match)`}
@@ -798,7 +802,28 @@ export function SearchPage() {
           )}
           <SortMenu value={sort} onChange={setSort} />
         </div>
-        <div className="mt-3">
+        {coverage.partial && (
+          <p className="mt-2 px-3 text-xs text-slate-500">
+            The evidence collected so far covers {coverage.scope.charAt(0).toLowerCase() + coverage.scope.slice(1)}. Other types are not collected yet.
+          </p>
+        )}
+        {coverage.outside.length > 0 && (
+          <div className="mx-3 mt-3">
+            <Notice tone="sky" title={`${coverage.outside.map((e) => e.label).join(" and ")} ${coverage.outside.length > 1 ? "are" : "is"} not covered yet.`}>
+              The evidence collected so far covers {coverage.scope.charAt(0).toLowerCase() + coverage.scope.slice(1)}. Results below would be the closest matches from that evidence, not evidence about your search.{" "}
+              {gated ? (
+                <button onClick={() => setClosestAnyway(true)} className="font-semibold underline">
+                  Show the closest matches anyway
+                </button>
+              ) : (
+                <button onClick={() => setClosestAnyway(false)} className="font-semibold underline">
+                  Hide them
+                </button>
+              )}
+            </Notice>
+          </div>
+        )}
+        <div className={cx("mt-3", gated && "hidden")}>
           {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} safety={safety} />}
           {list.ok.map((r) => (
             <ResultPost key={r.doc.id} r={r} safety={safety} />
@@ -813,7 +838,7 @@ export function SearchPage() {
             </div>
           )}
         </div>
-        <References />
+        {!gated && <References />}
       </Main>
     </CitationScope>
   );

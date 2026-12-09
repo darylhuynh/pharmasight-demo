@@ -222,6 +222,8 @@ export interface VocabularyEntry {
   label: string;
   short?: string;
   broader?: string;
+  // How much of the concept the collected scope covers (design 5.6, SRCH-22).
+  coverage: "covered" | "partial" | "outside";
   synonyms: string[];
   sources: { ncit: string[]; rxnorm: string[] };
 }
@@ -229,6 +231,7 @@ export interface VocabularyEntry {
 export interface SearchVocabulary {
   generated_at: string;
   scope: string;
+  scope_name: string;
   line_keys: string[];
   entries: VocabularyEntry[];
   drug_classes: Record<string, string>;
@@ -245,6 +248,8 @@ export interface Trial {
   facets: Facets | null;
   // "vocabulary": collected by the scope rules and read from the registry entry, not reviewed by a curator.
   facets_source: "curated" | "vocabulary";
+  // "lazy": the fields in trials-detail.json load when the trial page opens (useTrial).
+  detail?: "lazy";
   criteria_omitted: { inclusion: number; exclusion: number } | null;
   sponsor: string;
   status: string;
@@ -608,6 +613,7 @@ export interface AppData {
   publications: Record<string, Publication>;
   index: SearchDoc[];
   vocabulary: SearchVocabulary;
+  trialDetails: Record<string, Partial<Trial>>;
   feed: { generated_at: string; items: FeedItem[]; trials_total: number };
   sources: SourceInfo[];
   ingestion: { runs: { run_id: string; started_at: string; finished_at: string; duration_s: number; mode: string; status: string; per_source: Record<string, Record<string, number>>; failures: { id: string; url?: string; error: string }[] }[]; documents: { id: string; source: string; url: string; retrieved_at: string; sha256: string; bytes: number; path: string; content_type: string; original_sha256?: string; approval_date?: string }[] };
@@ -631,7 +637,6 @@ export interface AppData {
     support: { name: string; publisher: string; url: string }[];
     learning_aids: Record<string, { term: string; text: string }>;
     built_at: string;
-    repo: string;
     last_decision: { patient: string; id: string; title: string; drug: string; date_label: string; href: string };
   };
   // Seed records (the reference case and synthetic test records) and the reviews generated for each, keyed by record id.
@@ -649,7 +654,7 @@ export interface ReviewSet {
   decision_points: Review[];
 }
 
-export type LazyKey = "sources" | "ingestion" | "conflicts" | "vault" | "reviews";
+export type LazyKey = "sources" | "ingestion" | "conflicts" | "vault" | "reviews" | "trialDetails";
 export type CoreData = Omit<AppData, LazyKey>;
 
 export interface User {

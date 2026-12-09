@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Search as SearchIcon, X } from "lucide-react";
-import { useData } from "../lib/data";
-import type { Claim, Comment, CoreData, SearchDoc } from "../lib/types";
+import { useData, useTrial } from "../lib/data";
+import type { Claim, Comment, CoreData, SearchDoc, Trial } from "../lib/types";
 import { Cite } from "./evidence";
 
 interface Passage {
@@ -62,15 +62,15 @@ function flatten(cs: Comment[] = []): Comment[] {
   return cs.flatMap((c) => [c, ...flatten(c.replies)]);
 }
 
-function passagesFor(doc: SearchDoc, data: CoreData): Passage[] {
+function passagesFor(doc: SearchDoc, data: CoreData, trial: Trial | undefined): Passage[] {
   const fromClaims = (cs: Claim[]) => cs.map((c) => ({ label: `${c.endpoint} · ${c.source.source_name}`, text: claimSentence(c), cite: c.id }));
   if (["treatment", "supportive-care", "local-treatment"].includes(doc.type) && doc.drug && data.drugs[doc.drug]) {
     const d = data.drugs[doc.drug];
     const ids = new Set([...(d.claims ?? []), ...data.claimList.filter((c) => c.drug === doc.drug && c.kind !== "eligibility").map((c) => c.id)]);
     return fromClaims([...ids].map((id) => data.claims[id]).filter(Boolean));
   }
-  if (doc.type === "trial" && data.trials[doc.id]) {
-    const t = data.trials[doc.id];
+  if (doc.type === "trial" && trial) {
+    const t = trial;
     return [
       ...sentences(t.brief_summary).map((s) => ({ label: "Summary", text: s })),
       ...t.eligibility.inclusion.map((s) => ({ label: "Can join if", text: s })),
@@ -103,7 +103,8 @@ export function SearchWithin({ doc, onClose }: { doc: SearchDoc; onClose: () => 
   const data = useData();
   const [q, setQ] = useState("");
   const [shown, setShown] = useState(5);
-  const passages = useMemo(() => passagesFor(doc, data), [doc, data]);
+  const { trial } = useTrial(doc.type === "trial" ? doc.id : undefined);
+  const passages = useMemo(() => passagesFor(doc, data, trial), [doc, data, trial]);
   const groups = useMemo(() => termGroups(q), [q]);
   const words = groups.flat();
   const related = groups.filter((g) => g.length > 1).flatMap((g) => g.slice(1));

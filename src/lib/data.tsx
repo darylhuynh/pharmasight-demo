@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setDrugClasses } from "./match";
-import type { AppData, Claim, CoreData, LazyKey, SearchVocabulary } from "./types";
+import type { AppData, Claim, CoreData, LazyKey, SearchVocabulary, Trial } from "./types";
 
 // Loaded before the first screen: what Home, Search, and the drug and trial pages need.
 const CORE_FILES = {
@@ -23,6 +23,7 @@ const LAZY_FILES: Record<LazyKey, string> = {
   conflicts: "conflicts.json",
   vault: "vault-patients.json",
   reviews: "vault-reviews.json",
+  trialDetails: "trials-detail.json",
 };
 
 async function fetchJson(file: string): Promise<unknown> {
@@ -140,6 +141,15 @@ export function useLoaded<K extends LazyKey>(key: K): AppData[K] {
   const v = useLazy().values[key];
   if (v === undefined) throw new Error(`${key} used before it loaded; wrap the page in <NeedsData keys={["${key}"]}>`);
   return v as AppData[K];
+}
+
+// A trial's full record. Uncurated trials load their detail file first; until then trial is undefined and loading is true.
+export function useTrial(id?: string): { trial: Trial | undefined; loading: boolean } {
+  const { trials } = useData();
+  const t = id ? trials[id] : undefined;
+  const details = useLazyData("trialDetails", t?.detail === "lazy");
+  if (!t || t.detail !== "lazy") return { trial: t, loading: false };
+  return details ? { trial: { ...t, ...details[t.id] } as Trial, loading: false } : { trial: undefined, loading: true };
 }
 
 export { Loading };
