@@ -40,9 +40,16 @@ const AVATAR: Record<string, [string, "brand" | "sky" | "violet" | "amber" | "ro
 const BIO: Record<string, string> = { alk: "ALK-positive", her2mut: "HER2-mutant", her2ihc3: "HER2-positive (IHC 3+)", her2: "HER2-altered", egfr: "EGFR-mutant" };
 const LINE: Record<string, string> = { "first-line": "as a first treatment", "after-alectinib": "after alectinib", "after-lorlatinib": "after lorlatinib", "after-crizotinib": "after crizotinib", "after-any": "after earlier treatment" };
 
-function understood(f: QueryFacets, vocab: SearchVocabulary): string {
-  const named = (facet: string, value?: string) => vocab.entries.find((e) => e.facet === facet && e.value === value)?.label.toLowerCase();
+// What the search was read as, or null when it names nothing more specific than an area ("cancer").
+function understood(f: QueryFacets, vocab: SearchVocabulary): string | null {
+  // Lower-case a label's first letter unless its first word is a name or acronym ("GLP-1", "Bardet-Biedl").
+  const inText = (l: string) => (/[A-Z0-9]/.test(l.split(" ")[0].slice(1)) ? l : l.charAt(0).toLowerCase() + l.slice(1));
+  const named = (facet: string, value?: string) => {
+    const l = vocab.entries.find((e) => e.facet === facet && e.value === value)?.label;
+    return l ? inText(l) : undefined;
+  };
   if (f.area && f.area !== "oncology") {
+    if (!f.disease && !Object.keys(f.concepts ?? {}).length && !Object.keys(f.measures ?? {}).length) return null;
     const conds = Object.entries(f.concepts ?? {}).filter(([k]) => k !== "drug_class").map(([k, v]) => named(k, v));
     const kind = f.concepts?.drug_class ? named("drug_class", f.concepts.drug_class) : undefined;
     const subject = named("disease", f.disease) ?? named("area", f.area);
@@ -50,7 +57,7 @@ function understood(f: QueryFacets, vocab: SearchVocabulary): string {
     return `Evidence${kind ? ` on ${kind}` : ""} for ${subject}${conds.length ? ` with ${conds.join(" and ")}` : ""}${stated.length ? `, at ${stated.join(" and ")}` : ""}.`;
   }
   const bits = [f.biomarker ? BIO[f.biomarker] : "", f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease ? "lung cancer" : ""].filter(Boolean);
-  if (!bits.length && !f.stage && !f.line && !f.brain) return `Everything we cover: ${vocab.scopes.map((sc) => sc.name.charAt(0).toLowerCase() + sc.name.slice(1)).join("; ")}.`;
+  if (!bits.length && !f.stage && !f.line && !f.brain) return null;
   let s = bits.length ? `Evidence for ${bits.join(" ")}` : "Evidence";
   if (f.stage === "metastatic") s += " that has spread";
   if (f.line) s += `, ${LINE[f.line]}`;
@@ -329,7 +336,7 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
   );
 }
 
-function Summary({ results, facets, onTab, safety }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void; safety: boolean }) {
+function Summary({ results, facets, query, onTab, safety }: { results: Result[]; facets: QueryFacets; query: string; onTab: (t: string) => void; safety: boolean }) {
   const { drugs, trials, publications, app, classAlk, vocabulary } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
@@ -359,31 +366,40 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
   const fda = ok.filter((r) => r.doc.type === "regulatory").sort((a, b) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
   const posts = ok.map((r) => (r.doc.type === "community" ? app.community.find((p) => p.id === r.doc.id) : undefined)).filter((p): p is NonNullable<typeof p> => !!p).sort((a, b) => b.comments - a.comments);
   const capped = results.find((r) => TREAT_TYPES.includes(r.doc.type) && r.m.breakdown.some((b) => b.excluded && b.claim));
-  const nums: [string, number, string][] = [
-    ["treatment", count(TREAT_TYPES), "treatments"],
-    ["trial", count(["trial"]), "trials"],
-    ["publication", count(["publication"]), "publications"],
-    ["regulatory", count(["regulatory"]), "FDA updates"],
-    ["community", count(["community"]), "community posts"],
-  ];
+  const lead = understood(facets, vocabulary);
+  const found = (
+    [
+      ["treatment", count(TREAT_TYPES), "treatment", "treatments"],
+      ["trial", count(["trial"]), "trial", "trials"],
+      ["publication", count(["publication"]), "publication", "publications"],
+      ["regulatory", count(["regulatory"]), "FDA update", "FDA updates"],
+      ["community", count(["community"]), "community post", "community posts"],
+    ] as [string, number, string, string][]
+  ).filter(([, n]) => n > 0);
   return (
     <section className="mb-3 rounded-2xl border border-line p-4 dark:border-slate-800">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
         <Pin className="h-3.5 w-3.5" /> Summary
       </div>
       <p className="text-sm leading-relaxed">
-        {understood(facets, vocabulary)} Found{" "}
-        {nums.map(([id, n, label], i) => (
-          <span key={id}>
-            {i > 0 && (i === nums.length - 1 ? ", and " : ", ")}
-            <button onClick={() => onTab(id)} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
-              {n} {label}
-            </button>
-          </span>
-        ))}
+        {lead ? `${lead} Found` : query ? `For “${query}”, we found` : "We found"}{" "}
+        {found.length === 0
+          ? "no matching results"
+          : found.map(([id, n, one, many], i) => (
+              <span key={id}>
+                {i > 0 && (i === found.length - 1 ? (found.length > 2 ? ", and " : " and ") : ", ")}
+                <button onClick={() => onTab(id)} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  {n} {n === 1 ? one : many}
+                </button>
+              </span>
+            ))}
         .
       </p>
-      {!facets.disease && !facets.biomarker && <p className="mt-1 text-xs text-slate-500">Add a cancer type, test result, or past treatment to narrow this down.</p>}
+      {found.length > 0 && !facets.disease && !facets.biomarker && !facets.drug && (
+        <p className="mt-1 text-xs text-slate-500">
+          {facets.area === "oncology" ? "Add a cancer type, test result, or past treatment to narrow this down." : "Add a condition or medicine to narrow this down."}
+        </p>
+      )}
 
       {(drug || approvedOnly) && (
         <div className="mt-4">
@@ -885,7 +901,7 @@ export function SearchPage() {
           </div>
         )}
         <div className={cx("mt-3", gated && "hidden")}>
-          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} onTab={changeTab} safety={safety} />}
+          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} query={q} onTab={changeTab} safety={safety} />}
           {list.ok.map((r) => (
             <ResultPost key={r.doc.id} r={r} safety={safety} />
           ))}

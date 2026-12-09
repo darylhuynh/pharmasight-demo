@@ -104,7 +104,7 @@ export function ApprovedPage() {
           </Notice>
         ) : (
           <Notice tone="sky" title="Not yet reviewed by a curator.">
-            This page shows only the FDA's approval wording, from the approval letters. Results, side effects, and dosing will be added when a curator reviews this treatment; until then, see the prescribing information.
+            This page shows only the FDA's wording for what it is approved for, from {approvals.length > 0 ? "its label and approval letters" : "its label"}. Results, side effects, and dosing will be added when a curator reviews this treatment; until then, see the prescribing information.
           </Notice>
         )}
 
