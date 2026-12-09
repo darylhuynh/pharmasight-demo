@@ -28,6 +28,8 @@ export function ApprovedPage() {
   const safety = mine.filter((c) => SAFETY.has(c.endpoint));
   const results = mine.filter((c) => !indications.includes(c) && !byCondition.includes(c) && !c.id.endsWith("-label-indication") && !populations.includes(c) && !approvals.includes(c) && !SAFETY.has(c.endpoint) && c.endpoint !== "Established pharmacologic class");
   const limits = Object.entries(doc.facets?.measures ?? {});
+  // A drug sold both ways (oxymetazoline: an over-the-counter nasal spray, Rhofade cream by prescription).
+  const bothWays = new Set(Object.values(doc.statements ?? {}).map((s) => s.otc ?? "prescription")).size > 1;
   const boxed = safety.filter((c) => c.endpoint === "Boxed warning");
   const common = safety.filter((c) => c.endpoint === "Most common side effects");
   const controlled = safety.filter((c) => c.endpoint === "Controlled substance");
@@ -109,7 +111,9 @@ export function ApprovedPage() {
           </Notice>
         ) : (
           <Notice tone="sky" title="Not yet reviewed by a curator.">
-            {doc.otc === "monograph"
+            {bothWays
+              ? "This page shows only the uses on its labels: the Drug Facts label of each over-the-counter product, and the FDA's wording for each prescription one. Directions, warnings, and interactions will be added when a curator reviews it; until then, read the label."
+              : doc.otc === "monograph"
               ? "This page shows only the uses on its Drug Facts label. It is sold under FDA's rules for its category of over-the-counter medicines (a monograph), without an FDA approval of its own. Directions, warnings, and interactions will be added when a curator reviews it; until then, read the label."
               : doc.otc
                 ? "This page shows only the uses on its Drug Facts label. Directions, warnings, and interactions will be added when a curator reviews it; until then, read the label."
@@ -119,7 +123,7 @@ export function ApprovedPage() {
 
         {indications.length > 0 && (
           <section className="mt-5">
-            <h2 className="text-base font-semibold">{doc.otc ? "What it is used for" : "What it is approved for"}</h2>
+            <h2 className="text-base font-semibold">{doc.otc || bothWays ? "What it is used for" : "What it is approved for"}</h2>
             <div className="mt-2 space-y-3">
               {indications.map((c) => (
                 <div key={c.id} className="rounded-xl border border-line p-3 dark:border-slate-800">

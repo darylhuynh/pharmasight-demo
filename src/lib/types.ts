@@ -343,7 +343,9 @@ export interface SearchDoc {
   headline?: string;
   statement?: string;
   // Drugs-only scopes: the label sentence naming each condition, keyed by condition, when a drug has more than one.
-  statements?: Record<string, { text: string; claim: string }>;
+  // A drug sold both ways (oxymetazoline: a monograph nasal spray, Rhofade cream by prescription) marks each quote's label.
+  // Its name in that condition's area, and boxed: false when that label carries no boxed warning (topical minoxidil).
+  statements?: Record<string, { text: string; claim: string; otc?: "monograph" | "otc"; title?: string; boxed?: false }>;
   // Over-the-counter: "monograph" (no application of its own) or "otc" (FDA-approved, sold without a prescription).
   otc?: "monograph" | "otc";
   // Drugs-only scopes: the label's boxed warning title and controlled-substance schedule, each a verified claim.

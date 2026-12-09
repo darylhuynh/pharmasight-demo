@@ -105,10 +105,25 @@ function statementFor(d: SearchDoc, disease?: string): string | undefined {
   return (disease && d.statements?.[disease]?.text) || d.statement;
 }
 
+// How the label for the condition searched is sold, when a drug is sold both ways.
+function otcFor(d: SearchDoc, disease?: string): SearchDoc["otc"] {
+  const s = disease ? d.statements?.[disease] : undefined;
+  return s ? s.otc : d.otc;
+}
+
+function titleFor(d: SearchDoc, disease?: string): string {
+  return (disease && d.statements?.[disease]?.title) || d.title;
+}
+
+function boxedFor(d: SearchDoc, disease?: string): SearchDoc["boxed"] {
+  return disease && d.statements?.[disease]?.boxed === false ? undefined : d.boxed;
+}
+
 // Monograph products have no FDA approval of their own; other over-the-counter products are FDA-approved.
-export function typeLabel(d: SearchDoc): string {
-  if (d.otc === "monograph") return "Over-the-counter medicine";
-  if (d.otc === "otc") return "FDA-approved, over the counter";
+export function typeLabel(d: SearchDoc, disease?: string): string {
+  const otc = otcFor(d, disease);
+  if (otc === "monograph") return "Over-the-counter medicine";
+  if (otc === "otc") return "FDA-approved, over the counter";
   return TYPE_INFO[d.type]?.label ?? d.type;
 }
 
@@ -131,7 +146,7 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
       avatar={<Avatar label={av} tone={tone} />}
       meta={
         <>
-          <span className="font-semibold text-slate-700 dark:text-slate-300">{typeLabel(d)}</span>
+          <span className="font-semibold text-slate-700 dark:text-slate-300">{typeLabel(d, disease)}</span>
           {d.subtitle && (
             <>
               <Dot />
@@ -152,19 +167,19 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
           {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
       }
-      title={d.title}
+      title={titleFor(d, disease)}
       href={d.href}
       external={d.external}
       flairs={
         <>
-          {d.otc === "monograph" ? (
+          {otcFor(d, disease) === "monograph" ? (
             <Badge title="Sold under FDA's rules for its category of over-the-counter medicines (a monograph), without an FDA approval of its own">FDA monograph</Badge>
           ) : (
             (d.type === "fda-approved" || (d.type === "treatment" && !d.id.startsWith("option-"))) && <Badge tone="emerald">FDA-approved</Badge>
           )}
           {d.type === "fda-approved" && !d.curated_facts && <Badge>Not yet reviewed</Badge>}
-          {d.boxed && (
-            <Badge tone="rose" title={`The FDA's most serious warning, on the label: ${d.boxed.text}`}>
+          {boxedFor(d, disease) && (
+            <Badge tone="rose" title={`The FDA's most serious warning, on the label: ${boxedFor(d, disease)!.text}`}>
               <TriangleAlert className="h-3 w-3" /> Boxed warning
             </Badge>
           )}
@@ -446,16 +461,16 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
             {approvedOnly && (
               <div className="mt-2 rounded-xl bg-soft px-3 py-2 text-sm dark:bg-slate-900">
                 <Link to={approvedOnly.href} className="font-semibold text-slate-900 hover:underline dark:text-white">
-                  {approvedOnly.title}
+                  {titleFor(approvedOnly, facets.disease)}
                 </Link>
-                <span className="ml-2 text-xs text-slate-500">{approvedOnly.otc === "monograph" ? "Over the counter" : approvedOnly.otc ? "FDA-approved, over the counter" : "FDA-approved"} · {approvedOnly.summary ? "summary by a curator" : approvedOnly.curated_facts ? "facts checked by a curator" : "not yet reviewed by a curator"}</span>
+                <span className="ml-2 text-xs text-slate-500">{otcFor(approvedOnly, facets.disease) === "monograph" ? "Over the counter" : otcFor(approvedOnly, facets.disease) ? "FDA-approved, over the counter" : "FDA-approved"} · {approvedOnly.summary ? "summary by a curator" : approvedOnly.curated_facts ? "facts checked by a curator" : "not yet reviewed by a curator"}</span>
                 {approvedOnly.headline && (
                   <p className="mt-1 leading-relaxed">
                     <TemplateText t={approvedOnly.headline} citeOnce />
                   </p>
                 )}
                 <p className="mt-1 leading-relaxed text-slate-600 dark:text-slate-400">
-                  {approvedOnly.otc ? "Drug Facts" : "FDA label"}: “{statementFor(approvedOnly, facets.disease)}”
+                  {otcFor(approvedOnly, facets.disease) ? "Drug Facts" : "FDA label"}: “{statementFor(approvedOnly, facets.disease)}”
                   {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
                 </p>
               </div>
