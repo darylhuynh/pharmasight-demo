@@ -6,9 +6,9 @@ import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { conceptLabel, FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
-import { runSearch, TYPE_RANK, type Result } from "../lib/search";
+import { runSearch, sameRelevance, type Result } from "../lib/search";
 import { useSaved } from "../lib/saved";
-import type { SearchVocabulary, Trial } from "../lib/types";
+import type { SearchDoc, SearchVocabulary, Trial } from "../lib/types";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
@@ -97,7 +97,22 @@ function IconBtn({ label, onClick, active, children }: { label: string; onClick:
   );
 }
 
-function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
+// The label sentence for the condition searched, when a drug names several (clonidine: blood pressure, ADHD, pain).
+export // Details about the person, not the disease: they apply to a search in any area.
+const PERSON: FacetKey[] = ["sex", "age", "ancestry", "country"];
+
+function statementFor(d: SearchDoc, disease?: string): string | undefined {
+  return (disease && d.statements?.[disease]?.text) || d.statement;
+}
+
+// Monograph products have no FDA approval of their own; other over-the-counter products are FDA-approved.
+export function typeLabel(d: SearchDoc): string {
+  if (d.otc === "monograph") return "Over-the-counter medicine";
+  if (d.otc === "otc") return "FDA-approved, over the counter";
+  return TYPE_INFO[d.type]?.label ?? d.type;
+}
+
+function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolean; disease?: string }) {
   const { drugs, trials } = useData();
   const prefs = usePrefs();
   const toast = useToast();
@@ -116,7 +131,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       avatar={<Avatar label={av} tone={tone} />}
       meta={
         <>
-          <span className="font-semibold text-slate-700 dark:text-slate-300">{TYPE_INFO[d.type]?.label ?? d.type}</span>
+          <span className="font-semibold text-slate-700 dark:text-slate-300">{typeLabel(d)}</span>
           {d.subtitle && (
             <>
               <Dot />
@@ -142,8 +157,22 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       external={d.external}
       flairs={
         <>
-          {(d.type === "fda-approved" || (d.type === "treatment" && !d.id.startsWith("option-"))) && <Badge tone="emerald">FDA-approved</Badge>}
+          {d.otc === "monograph" ? (
+            <Badge title="Sold under FDA's rules for its category of over-the-counter medicines (a monograph), without an FDA approval of its own">FDA monograph</Badge>
+          ) : (
+            (d.type === "fda-approved" || (d.type === "treatment" && !d.id.startsWith("option-"))) && <Badge tone="emerald">FDA-approved</Badge>
+          )}
           {d.type === "fda-approved" && !d.curated_facts && <Badge>Not yet reviewed</Badge>}
+          {d.boxed && (
+            <Badge tone="rose" title={`The FDA's most serious warning, on the label: ${d.boxed.text}`}>
+              <TriangleAlert className="h-3 w-3" /> Boxed warning
+            </Badge>
+          )}
+          {d.schedule && (
+            <Badge tone="amber" title={`A controlled substance: Schedule ${d.schedule.value}, as its label states`}>
+              Controlled substance (Schedule {d.schedule.value})
+            </Badge>
+          )}
           {TREAT_TYPES.includes(d.type) && drug && <SideEffectsBadge status={drugSideEffects(drug)} />}
           {d.type === "trial" && trials[d.id] && <SideEffectsBadge status={trialSideEffects(trials[d.id])} />}
           {(d.type === "trial" || d.type === "publication") && drug?.brand && (
@@ -190,7 +219,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
         d.headline && <TemplateText t={d.headline} citeOnce={d.type === "fda-approved"} />
       )}
       {safety && d.type === "trial" && <span className="block text-slate-600 dark:text-slate-400">{trialSafety(trials[d.id])}</span>}
-      {d.statement && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{d.statement}”</span>}
+      {statementFor(d, disease) && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{statementFor(d, disease)}”</span>}
       {capped && (
         <div className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-300">
           Not eligible: {r.m.excludedReasons.join("; ")}
@@ -419,14 +448,14 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                 <Link to={approvedOnly.href} className="font-semibold text-slate-900 hover:underline dark:text-white">
                   {approvedOnly.title}
                 </Link>
-                <span className="ml-2 text-xs text-slate-500">FDA-approved · {approvedOnly.summary ? "summary by a curator" : approvedOnly.curated_facts ? "facts checked by a curator" : "not yet reviewed by a curator"}</span>
+                <span className="ml-2 text-xs text-slate-500">{approvedOnly.otc === "monograph" ? "Over the counter" : approvedOnly.otc ? "FDA-approved, over the counter" : "FDA-approved"} · {approvedOnly.summary ? "summary by a curator" : approvedOnly.curated_facts ? "facts checked by a curator" : "not yet reviewed by a curator"}</span>
                 {approvedOnly.headline && (
                   <p className="mt-1 leading-relaxed">
                     <TemplateText t={approvedOnly.headline} citeOnce />
                   </p>
                 )}
                 <p className="mt-1 leading-relaxed text-slate-600 dark:text-slate-400">
-                  FDA label: “{approvedOnly.statement}”
+                  {approvedOnly.otc ? "Drug Facts" : "FDA label"}: “{statementFor(approvedOnly, facets.disease)}”
                   {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
                 </p>
               </div>
@@ -606,25 +635,39 @@ export function SearchPage() {
   const [overrideDraft, setOverrideDraft] = useState(override);
   useEffect(() => setOverrideDraft(override), [override]);
 
-  const base = useMemo(() => (rec ? null : interpret(q, data.vocabulary)), [q, rec, data.vocabulary]);
+  // "exact" turns off typo correction when the searcher asks for the words as typed.
+  const exact = params.get("exact") === "1";
+  const base = useMemo(() => (rec ? null : interpret(q, data.vocabulary, "caregiver", !exact)), [q, rec, data.vocabulary, exact]);
   const profile = useMemo(() => (rec ? profileSearch(rec, dp) : null), [rec, dp]);
   // The user's own words win over the profile; only details they actually typed are applied.
   const overrideFacets = useMemo<QueryFacets>(() => {
     if (!override) return {};
     const f = { ...interpret(override, data.vocabulary).facets };
-    delete f.area;
     return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as QueryFacets;
   }, [override, data.vocabulary]);
+  // Words about another area ("high blood pressure" for a patient whose record is about lung cancer) set the record's
+  // disease details aside; who the person is (age, sex, ancestry, country) still counts.
+  const otherArea = !!(profile && overrideFacets.area && overrideFacets.area !== profile.facets.area);
   const source = useMemo<Partial<Record<FacetKey, FacetSource>>>(() => {
-    const out = { ...(profile?.source ?? {}) };
-    for (const k of Object.keys(overrideFacets) as FacetKey[]) out[k] = "you";
+    const out: Partial<Record<FacetKey, FacetSource>> = otherArea
+      ? Object.fromEntries(Object.entries(profile?.source ?? {}).filter(([k]) => PERSON.includes(k as FacetKey)))
+      : { ...(profile?.source ?? {}) };
+    for (const k of Object.keys(overrideFacets) as FacetKey[]) if (k !== "area" || otherArea) out[k] = "you";
     return out;
-  }, [profile, overrideFacets]);
+  }, [profile, overrideFacets, otherArea]);
   const confidence = useMemo<Confidence>(() => Object.fromEntries(Object.entries(source).filter(([, v]) => v === "inferred").map(([k]) => [k, 0.5])), [source]);
   const initial = useMemo<QueryFacets>(() => {
-    if (profile) return { ...profile.facets, ...overrideFacets };
+    if (profile && otherArea) {
+      const person = Object.fromEntries(Object.entries(profile.facets).filter(([k]) => PERSON.includes(k as FacetKey))) as QueryFacets;
+      return { ...person, ...overrideFacets };
+    }
+    if (profile) {
+      const { area: _typedArea, ...typed } = overrideFacets;
+      void _typedArea;
+      return { ...profile.facets, ...typed };
+    }
     return base!.facets;
-  }, [profile, overrideFacets, base]);
+  }, [profile, overrideFacets, base, otherArea]);
   const [facets, setFacets] = useState<QueryFacets>(initial);
   const [edited, setEdited] = useState(false);
   const [tab, setTab] = useState("all");
@@ -655,7 +698,7 @@ export function SearchPage() {
   const [closestAnyway, setClosestAnyway] = useState(false);
   useEffect(() => setClosestAnyway(false), [facets]);
   const gated = coverage.outside.length > 0 && !closestAnyway;
-  const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : q, confidence), [data.index, facets, q, rec, override, confidence]);
+  const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : (base?.text ?? q), confidence), [data.index, facets, q, rec, override, confidence, base]);
   const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;
   const saveSpec = rec ? { q: override, patient: rec.id, dp, label: `${rec.patient.nickname} · ${dpTitle}${override ? ` + ${override}` : ""}` } : { q, label: q };
   const isSaved = prefs.savedSearches.some((x) => x.q === saveSpec.q && x.patient === (rec?.id ?? undefined) && x.dp === (rec ? dp : undefined));
@@ -670,7 +713,7 @@ export function SearchPage() {
     const bucket = (r: Result) => (r.m.excludedReasons.length ? 0 : r.m.pct >= 85 ? 3 : r.m.pct >= 60 ? 2 : 1);
     if (sort === "newest") rs = [...rs].sort(byDate);
     else if (sort === "oldest") rs = [...rs].sort((a, b) => (a.doc.updated ? 0 : 1) - (b.doc.updated ? 0 : 1) || -byDate(a, b));
-    else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || (TYPE_RANK[a.doc.type] ?? 9) - (TYPE_RANK[b.doc.type] ?? 9) || byDate(a, b));
+    else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || sameRelevance(a.doc, b.doc) || byDate(a, b));
     if (filters.quality) return { ok: rs, capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
   }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
@@ -763,7 +806,7 @@ export function SearchPage() {
               {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />} {isSaved ? "Saved" : "Save search"}
             </button>
             {patients.length > 0 && (
-              <select value={rec?.id ?? ""} onChange={(e) => nav(e.target.value ? `/search?patient=${e.target.value}` : `/search?q=${encodeURIComponent(q || "ALK-positive NSCLC")}`)} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Search for">
+              <select value={rec?.id ?? ""} onChange={(e) => nav(e.target.value ? `/search?patient=${e.target.value}${q ? `&add=${encodeURIComponent(q)}` : ""}` : `/search?q=${encodeURIComponent(override || q || "ALK-positive NSCLC")}`)} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Search for">
                 <option value="">General search</option>
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -881,9 +924,39 @@ export function SearchPage() {
             </div>
           ) : null;
         })}
+        {!!base?.corrections.length && (
+          <p className="mt-2 px-3 text-sm text-slate-600 dark:text-slate-300">
+            Showing results for <span className="font-semibold">“{base.text.trim()}”</span>.{" "}
+            <Link to={`/search?q=${encodeURIComponent(q)}&exact=1`} className="text-brand-700 underline dark:text-brand-300">
+              Search for “{q}” instead
+            </Link>
+          </p>
+        )}
+        {otherArea && rec && (
+          <p className="mt-2 px-3 text-xs text-slate-500">
+            Your words are about another area than {rec.patient.nickname}'s record, so the record's cancer details are set aside; {rec.patient.nickname}'s age,
+            sex, and other personal details still count.
+          </p>
+        )}
         {(base?.notes ?? []).map((t) => (
           <p key={t} className="mt-2 px-3 text-xs text-slate-500">{t}</p>
         ))}
+        {!edited && (base?.also.length ?? 0) > 0 && (
+          <div className="mx-3 mt-3">
+            <Notice tone="sky" title="Searched one area at a time.">
+              Your search also mentions{" "}
+              {base!.also.map((a, i) => (
+                <span key={a.label}>
+                  {i > 0 && " and "}
+                  <Link to={`/search?q=${encodeURIComponent(a.query)}`} className="font-semibold underline">
+                    {a.query}
+                  </Link>
+                </span>
+              ))}
+              , which Pharmasight collects separately; the results below are for {(chips.find((c) => c.facet === "disease")?.label ?? chips.find((c) => c.facet === "area")?.label ?? "the rest of your search").toLowerCase()}. Select a link to search it on its own.
+            </Notice>
+          </div>
+        )}
         {coverage.outside.length > 0 && (
           <div className="mx-3 mt-3">
             <Notice tone="sky" title={`${coverage.outside.map((e) => e.label).join(" and ")} ${coverage.outside.length > 1 ? "are" : "is"} not covered yet.`}>
@@ -903,7 +976,7 @@ export function SearchPage() {
         <div className={cx("mt-3", gated && "hidden")}>
           {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} query={q} onTab={changeTab} safety={safety} />}
           {list.ok.map((r) => (
-            <ResultPost key={r.doc.id} r={r} safety={safety} />
+            <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} />
           ))}
           {list.ok.length === 0 && <p className="px-3 py-8 text-center text-sm text-slate-500">No matching results.</p>}
           {list.capped.length > 0 && (
@@ -911,7 +984,7 @@ export function SearchPage() {
               <button onClick={() => setShowCapped(!showCapped)} className="flex w-full items-center gap-1 px-3 py-2 text-sm font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400">
                 {showCapped ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />} Not a match for your search ({list.capped.length})
               </button>
-              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} safety={safety} />)}
+              {showCapped && list.capped.map((r) => <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} />)}
             </div>
           )}
         </div>

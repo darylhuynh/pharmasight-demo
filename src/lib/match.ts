@@ -3,6 +3,8 @@ import type { AgeFacet, Facets, LineKey, SearchDoc, SexFacet, Tier } from "./typ
 // Design Section 5.4. Deterministic and explainable; in production this runs server-side (SEC-04).
 export interface QueryFacets {
   area?: string;
+  // A search naming only a drug that spans areas (clonidine) stays within that drug's areas.
+  areas?: string[];
   disease?: string;
   // Values of the scope's concept facets, by facet (comorbidity: "osa", drug_class: "glp1").
   concepts?: Record<string, string>;
@@ -20,7 +22,7 @@ export interface QueryFacets {
   country?: "US";
 }
 
-export type FacetKey = keyof QueryFacets;
+export type FacetKey = Exclude<keyof QueryFacets, "areas">;
 
 export const WEIGHTS: Record<FacetKey, number> = {
   area: 0.5,
@@ -113,7 +115,7 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
   switch (key) {
     case "area":
       if (!f?.area) return hierarchy(0.6, "not stated");
-      return f.area === q.area ? hierarchy(1, "exact") : hierarchy(0, "unrelated", "A different area of medicine");
+      return f.area === q.area || f.areas?.includes(q.area!) ? hierarchy(1, "exact") : hierarchy(0, "unrelated", "A different area of medicine");
     case "disease": {
       if (!f?.disease) return hierarchy(0.6, "not stated");
       const diseases = Array.isArray(f.disease) ? f.disease : [f.disease];
@@ -212,6 +214,13 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
   let den = 0;
   // An FDA label's age limit is part of the approval, not a population detail, so it is never relaxed (GAP-65).
   const labelAge = doc.type === "fda-approved" && !!doc.facets?.age;
+  if (!q.area && q.areas?.length) {
+    const inside = doc.facets?.area && (q.areas.includes(doc.facets.area) || doc.facets.areas?.some((a) => q.areas!.includes(a)));
+    const s = !doc.facets?.area ? hierarchy(0.6, "not stated") : inside ? hierarchy(1, "exact") : hierarchy(0, "unrelated", "A different area of medicine");
+    breakdown.push({ facet: "area", ...s });
+    num += WEIGHTS.area * s.score;
+    den += WEIGHTS.area;
+  }
   for (const key of Object.keys(WEIGHTS) as FacetKey[]) {
     if (q[key] === undefined || q[key] === false || (skip.has(key) && !(key === "age" && labelAge))) continue;
     const s = scoreFacet(key, q, doc.facets, doc);

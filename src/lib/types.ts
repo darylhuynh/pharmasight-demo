@@ -49,6 +49,8 @@ export interface EligibilityTest {
 export interface Claim {
   id: string;
   kind: string;
+  // Drugs@FDA approvals: application and submission ("NDA019872/ORIG-1").
+  approval_id?: string;
   drug?: string | null;
   comparator?: string | null;
   trial?: string | null;
@@ -107,6 +109,8 @@ export interface MeasureRange {
 
 export interface Facets {
   area?: string;
+  // A drug in several scopes' areas (clonidine: blood pressure, ADHD, pain) matches a search in any of them.
+  areas?: string[];
   disease?: string | string[];
   concepts?: Record<string, string[]>;
   measures?: Record<string, MeasureRange>;
@@ -263,6 +267,7 @@ export interface SearchVocabulary {
   // Search notices a scope shows when a search uses one of its terms or states an age under under_age (design 11.8).
   notices: { id: string; scope: string | null; area: string | null; tone: "sky" | "amber"; title: string; text: string; terms: string[]; under_age?: number }[];
   drug_classes: Record<string, string>;
+  spelling?: { protect: string[]; frequency: Record<string, number> };
 }
 
 export interface Trial {
@@ -337,6 +342,13 @@ export interface SearchDoc {
   requires?: string;
   headline?: string;
   statement?: string;
+  // Drugs-only scopes: the label sentence naming each condition, keyed by condition, when a drug has more than one.
+  statements?: Record<string, { text: string; claim: string }>;
+  // Over-the-counter: "monograph" (no application of its own) or "otc" (FDA-approved, sold without a prescription).
+  otc?: "monograph" | "otc";
+  // Drugs-only scopes: the label's boxed warning title and controlled-substance schedule, each a verified claim.
+  boxed?: { text: string; claim: string };
+  schedule?: { value: string; claim: string };
   trials?: string[];
   href: string;
   external?: boolean;

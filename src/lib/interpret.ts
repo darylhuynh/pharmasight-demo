@@ -1,5 +1,6 @@
 import type { FacetKey, QueryFacets } from "./match";
 import type { LineKey, SearchVocabulary, VocabularyEntry } from "./types";
+import { correctTypos, type Correction } from "./spelling";
 
 // Design 5.1 steps 1-5 and 5.6: normalize, recognize terms, classify intent, show editable chips. Cancer types, sub-types
 // and treatments come from the vocabulary generated from NCI Thesaurus and RxNorm (vocabulary.json); the patterns here
@@ -24,12 +25,18 @@ export interface Prompt {
 
 export interface Interpretation {
   facets: QueryFacets;
+  // The search as read, after correcting words the vocabulary did not recognize ("caner" to "cancer"), and the corrections.
+  text: string;
+  corrections: Correction[];
   // Search notices that apply (ids from the vocabulary): "which is best" questions, compounded medicines, children.
   notices: string[];
   intent: Intent;
   chips: Chip[];
   prompts: Prompt[];
   notes: string[];
+  // Conditions or areas the search also named that belong to another area ("cholesterol and weight loss"): only one area
+  // is searched at a time, and these are offered as their own searches.
+  also: { label: string; query: string }[];
   unrecognized: string[];
   goal?: "feel_better" | "live_longer" | "shrink" | "control" | "cure";
 }
@@ -111,8 +118,10 @@ export function readConcepts(text: string, vocab: SearchVocabulary): { found: Fo
   return { found, rest };
 }
 
-export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregiver" | "clinician" | "student" = "caregiver"): Interpretation {
+export function interpret(typed: string, vocab: SearchVocabulary, persona: "caregiver" | "clinician" | "student" = "caregiver", fuzzy = true): Interpretation {
   const { lineDrugs } = compile(vocab);
+  const fixed = fuzzy ? correctTypos(typed, vocab, (t) => readConcepts(t, vocab).rest) : { text: typed, corrections: [] };
+  const raw = fixed.text;
   let text = ` ${raw.toLowerCase().replace(/[,;()]/g, " ").replace(/\s+/g, " ")} `;
   const f: QueryFacets = {};
   const chips: Chip[] = [];
@@ -199,13 +208,28 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
   // A scope's own facets imply its area ("weight-loss shots for sleep apnea"); drugs do not, since a drug can span areas.
   const conceptEntry = found.find((x) => !BUILT_IN.has(x.entry.facet))?.entry;
   const measureScope = vocab.scopes.find((sc) => Object.keys(f.measures ?? {}).some((k) => sc.facets.includes(k)));
-  const area = first("area")?.entry ?? areaEntry(vocab, scopeOf(vocab, diseaseEntry ?? conceptEntry)?.area ?? measureScope?.area);
+  const named = scopeOf(vocab, diseaseEntry ?? conceptEntry)?.area;
+  // A condition is more specific than an area word: "cancer pain" searches pain relief and offers cancer on its own, and a
+  // second condition from another area ("cholesterol and weight loss") is offered on its own too.
+  const also: Interpretation["also"] = [];
+  let areaHit: Found | undefined = first("area");
+  if (areaHit && named && areaHit.entry.value !== named) {
+    also.push({ label: areaHit.entry.label, query: areaHit.from });
+    areaHit = undefined;
+  }
+  for (const x of found.filter((x) => x.entry.facet === "disease" && x.entry !== diseaseEntry)) {
+    const other = scopeOf(vocab, x.entry)?.area;
+    if (other && named && other !== named && !also.some((a) => a.label === x.entry.label)) also.push({ label: x.entry.label, query: x.from });
+  }
+  const area = areaHit?.entry ?? areaEntry(vocab, named ?? measureScope?.area);
   if (area) {
     f.area = area.value;
     chips.unshift({ facet: "area", label: area.label });
   } else if (drug && drug.entry.scopes.length === 1) {
     // A drug in one scope keeps the search in that scope's area, without adding a chip the user did not type.
     f.area = scopeOf(vocab, drug.entry)?.area;
+  } else if (drug) {
+    f.areas = [...new Set(drug.entry.scopes.map((sid) => vocab.scopes.find((sc) => sc.id === sid)?.area).filter((a): a is string => !!a))];
   }
 
   const stage = take(/\b(stage (?:iv|4)|metastatic|advanced|spread|widespread|mets)\b/);
@@ -223,14 +247,15 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
     f.age = parseInt(ageSex[1], 10);
     f.sex = ageSex[2] === "f" ? "female" : "male";
   }
-  const age = take(/\b(?:age|aged)\s*(\d{2})\b|\b(\d{2})\s*(?:yo|y\/o|years?[- ]old|year old)\b/);
+  const age = take(/\b(?:age|aged)\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:yo|y\/o|years?[- ]old|year old|yr old)\b/);
   if (age) f.age = parseInt(age[1] ?? age[2], 10);
   if (take(/\b(woman|women|female|lady|mother|mom|wife|grandmother)\b/)) f.sex = "female";
   else if (take(/\b(man|men|male|father|dad|husband)\b/)) f.sex = "male";
   if (f.sex) chips.push({ facet: "sex", label: f.sex === "female" ? "Woman" : "Man" });
   if (f.age) {
     const lo = Math.floor(f.age / 10) * 10;
-    chips.push({ facet: "age", label: `Age ${lo}-${lo + 9}`, detail: `Exact age ${f.age} kept for eligibility checks` });
+    // A child's exact age decides which labels cover them, so it is shown; adults see a ten-year band.
+    chips.push({ facet: "age", label: f.age < 18 ? `Age ${f.age}` : `Age ${lo}-${lo + 9}`, detail: `Exact age ${f.age} kept for eligibility checks` });
   }
 
   const anc = take(/\b(chinese|asian|east asian|japanese|korean|taiwanese|vietnamese|filipino|thai)\b/);
@@ -255,7 +280,7 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
 
   // Never infer a sub-type from demographics (SRCH-16).
   if (f.disease && !f.biomarker && f.ancestry) notes.push("Some genetic sub-types are more common in some populations, but we did not assume one from ancestry. Add a test result to narrow the results.");
-  return { facets: f, intent, chips, prompts: promptsFor(f, vocab), notes, unrecognized, goal, notices: noticesFor(raw, f, vocab) };
+  return { facets: f, text: raw, corrections: fixed.corrections, intent, chips, prompts: promptsFor(f, vocab), notes, also, unrecognized, goal, notices: noticesFor(raw, f, vocab) };
 }
 
 // A notice applies when the search is in its scope's area (or names no area) and uses one of its terms, or states an
@@ -287,7 +312,7 @@ export function chipsFromFacets(f: QueryFacets, vocab: SearchVocabulary): Chip[]
   if (f.sex) out.push({ facet: "sex", label: f.sex === "female" ? "Woman" : "Man" });
   if (f.age) {
     const lo = Math.floor(f.age / 10) * 10;
-    out.push({ facet: "age", label: `Age ${lo}-${lo + 9}` });
+    out.push({ facet: "age", label: f.age < 18 ? `Age ${f.age}` : `Age ${lo}-${lo + 9}` });
   }
   if (f.ancestry) out.push({ facet: "ancestry", label: "East Asian" });
   if (f.country) out.push({ facet: "country", label: "Sites in the US" });

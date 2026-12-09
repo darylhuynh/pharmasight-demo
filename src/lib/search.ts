@@ -25,6 +25,20 @@ function facetCount(q: QueryFacets): number {
   return Object.values(q).filter((v) => v !== undefined && v !== false).length;
 }
 
+// When relevance ties: more curated content first; then, among results no curator has reviewed, single medicines before
+// combinations, alphabetically, rather than by label date, which says nothing to a reader. Never by how well a medicine
+// worked (GAP-65).
+function curation(d: SearchDoc): number {
+  return d.summary ? 2 : d.curated_facts ? 1 : 0;
+}
+
+export function sameRelevance(a: SearchDoc, b: SearchDoc): number {
+  const rank = (TYPE_RANK[a.type] ?? 9) - (TYPE_RANK[b.type] ?? 9) || curation(b) - curation(a);
+  if (rank || a.type !== "fda-approved" || b.type !== "fda-approved" || curation(a) || curation(b)) return rank;
+  const combo = (d: SearchDoc) => (/ and /.test(d.title.replace(/\s*\(.*\)$/, "")) ? 1 : 0);
+  return combo(a) - combo(b) || a.title.localeCompare(b.title);
+}
+
 export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string, confidence: Confidence = {}): SearchOutcome {
   const words = rawText.toLowerCase().split(/[^a-z0-9+-]+/).filter((w) => w.length > 2);
   const n = facetCount(q);
@@ -62,6 +76,6 @@ export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string, c
   } else {
     results = results.filter((r) => r.m.pct >= 30 || (r.keyword >= 0.5 && !r.m.ruledOut));
   }
-  results.sort((a, b) => b.m.pct - a.m.pct || (TYPE_RANK[a.doc.type] ?? 9) - (TYPE_RANK[b.doc.type] ?? 9) || (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
+  results.sort((a, b) => b.m.pct - a.m.pct || sameRelevance(a.doc, b.doc) || (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
   return { results, relaxed, facetCount: n };
 }

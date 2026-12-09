@@ -8,7 +8,7 @@ import { Disclaimer, Notice } from "../components/ui";
 import type { Claim } from "../lib/types";
 import { NotFound } from "./NotFound";
 
-const SAFETY = new Set(["Boxed warning", "Most common side effects"]);
+const SAFETY = new Set(["Boxed warning", "Most common side effects", "Controlled substance"]);
 
 // A drug without a curated page (design GAP-62, 11.8): its FDA-approved uses, the trial results and warnings a curator
 // pointed to in claims_spec.py, and its approval history, each a verified claim. Plain-language summaries come later.
@@ -18,14 +18,19 @@ export function ApprovedPage() {
   const doc = index.find((d) => d.id === `approved-${id}`);
   if (!doc || !id) return <NotFound />;
   const mine = claimList.filter((c) => c.drug === id && c.kind !== "eligibility" && c.kind !== "ctgov_eligibility");
-  const indications = mine.filter((c) => c.id.endsWith("-label-indication"));
+  // Drugs-only scopes quote the label sentence that names each condition ("<drug>-indication-<condition>"); they replace
+  // the first-sentence indication when present.
+  const byCondition = mine.filter((c) => c.id.startsWith(`${id}-indication-`));
+  const indications = byCondition.length ? byCondition : mine.filter((c) => c.id.endsWith("-label-indication"));
+  const conditionLabel = (c: Claim) => vocabulary.entries.find((e) => e.facet === "disease" && c.id === `${id}-indication-${e.value}`)?.label;
   const populations = mine.filter((c) => c.id.endsWith("-label-population"));
-  const approvals = mine.filter((c) => c.kind === "approval").sort((a, b) => (b.available_from ?? "").localeCompare(a.available_from ?? ""));
+  const approvals = mine.filter((c) => c.kind === "approval" || c.kind === "drugsfda_approval").sort((a, b) => (b.available_from ?? "").localeCompare(a.available_from ?? ""));
   const safety = mine.filter((c) => SAFETY.has(c.endpoint));
-  const results = mine.filter((c) => !indications.includes(c) && !populations.includes(c) && c.kind !== "approval" && !SAFETY.has(c.endpoint) && c.endpoint !== "Established pharmacologic class");
+  const results = mine.filter((c) => !indications.includes(c) && !byCondition.includes(c) && !c.id.endsWith("-label-indication") && !populations.includes(c) && !approvals.includes(c) && !SAFETY.has(c.endpoint) && c.endpoint !== "Established pharmacologic class");
   const limits = Object.entries(doc.facets?.measures ?? {});
   const boxed = safety.filter((c) => c.endpoint === "Boxed warning");
-  const common = safety.filter((c) => c.endpoint !== "Boxed warning");
+  const common = safety.filter((c) => c.endpoint === "Most common side effects");
+  const controlled = safety.filter((c) => c.endpoint === "Controlled substance");
   const labels = [...new Map([...indications, ...safety].map((c) => [c.source.url, c] as const)).values()];
   const trials = index.filter((d) => d.type === "trial" && (d.drugs ?? []).includes(id));
   const name = vocabulary.entries.find((e) => e.facet === "drug" && e.value === id)?.label.replace(/\s*\(.*\)$/, "") ?? doc.title;
@@ -104,17 +109,21 @@ export function ApprovedPage() {
           </Notice>
         ) : (
           <Notice tone="sky" title="Not yet reviewed by a curator.">
-            This page shows only the FDA's wording for what it is approved for, from {approvals.length > 0 ? "its label and approval letters" : "its label"}. Results, side effects, and dosing will be added when a curator reviews this treatment; until then, see the prescribing information.
+            {doc.otc === "monograph"
+              ? "This page shows only the uses on its Drug Facts label. It is sold under FDA's rules for its category of over-the-counter medicines (a monograph), without an FDA approval of its own. Directions, warnings, and interactions will be added when a curator reviews it; until then, read the label."
+              : doc.otc
+                ? "This page shows only the uses on its Drug Facts label. Directions, warnings, and interactions will be added when a curator reviews it; until then, read the label."
+                : `This page shows only the FDA's wording for what it is approved for, from ${approvals.length > 0 ? "its label and approval letters" : "its label"}. Results, side effects, and dosing will be added when a curator reviews this treatment; until then, see the prescribing information.`}
           </Notice>
         )}
 
         {indications.length > 0 && (
           <section className="mt-5">
-            <h2 className="text-base font-semibold">What it is approved for</h2>
+            <h2 className="text-base font-semibold">{doc.otc ? "What it is used for" : "What it is approved for"}</h2>
             <div className="mt-2 space-y-3">
               {indications.map((c) => (
                 <div key={c.id} className="rounded-xl border border-line p-3 dark:border-slate-800">
-                  <div className="mb-1 text-xs font-semibold text-slate-500">{c.source.title}</div>
+                  <div className="mb-1 text-xs font-semibold text-slate-500">{[conditionLabel(c), c.source.title].filter(Boolean).join(" · ")}</div>
                   {quote(c)}
                 </div>
               ))}
@@ -156,6 +165,12 @@ export function ApprovedPage() {
                 {quote(c)}
               </Notice>
             ))}
+            {controlled.map((c) => (
+              <div key={c.id} className="rounded-xl border border-line p-3 dark:border-slate-800">
+                <div className="mb-1 text-xs font-semibold text-slate-500">Controlled substance</div>
+                {quote(c)}
+              </div>
+            ))}
             {common.map((c) => (
               <div key={c.id} className="rounded-xl border border-line p-3 dark:border-slate-800">
                 <div className="mb-1 text-xs font-semibold text-slate-500">Most common side effects</div>
@@ -172,7 +187,17 @@ export function ApprovedPage() {
               {approvals.map((c) => (
                 <li key={c.id} className="rounded-xl border border-line p-3 dark:border-slate-800">
                   <div className="text-xs font-semibold text-slate-500">{monthLabel(c.available_from)}</div>
-                  <div className="mt-1">{quote(c)}</div>
+                  <div className="mt-1">
+                    {c.text ? (
+                      quote(c)
+                    ) : (
+                      // A Drugs@FDA approval record without a published letter: the record itself is the source.
+                      <p className="text-sm leading-relaxed">
+                        {c.items?.find((i) => i.value_raw === "ORIG-1" || String(i.value_raw).startsWith("ORIG")) ? "Original approval" : "Approval"} of {c.approval_id?.split("/")[0]}
+                        <Cite id={c.id} />
+                      </p>
+                    )}
+                  </div>
                 </li>
               ))}
             </ol>
