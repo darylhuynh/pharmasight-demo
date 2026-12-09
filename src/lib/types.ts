@@ -300,6 +300,8 @@ export interface SearchDoc {
   subtitle?: string;
   facets: Facets | null;
   facets_source?: "curated" | "vocabulary";
+  // fda-approved results: the verified approval claims they show.
+  claims?: string[];
   requires?: string;
   headline?: string;
   statement?: string;

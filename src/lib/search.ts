@@ -13,7 +13,7 @@ export interface SearchOutcome {
   facetCount: number;
 }
 
-const TYPE_RANK: Record<string, number> = { treatment: 0, "supportive-care": 1, "local-treatment": 1, trial: 2, publication: 3, regulatory: 4, community: 5 };
+export const TYPE_RANK: Record<string, number> = { treatment: 0, "fda-approved": 0.5, "supportive-care": 1, "local-treatment": 1, trial: 2, publication: 3, regulatory: 4, community: 5 };
 
 function keywordScore(doc: SearchDoc, words: string[]): number {
   if (!words.length) return 0;
@@ -35,7 +35,7 @@ export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string, c
   let scored = score(skip);
   const relaxed: string[] = [];
   if (n > 0) {
-    const good = (rs: Result[]) => rs.filter((r) => ["treatment", "trial", "supportive-care", "local-treatment"].includes(r.doc.type) && r.m.pct >= 60).length;
+    const good = (rs: Result[]) => rs.filter((r) => ["treatment", "fda-approved", "trial", "supportive-care", "local-treatment"].includes(r.doc.type) && r.m.pct >= 60).length;
     for (const step of RELAX_ORDER) {
       if (good(scored) >= 3) break;
       const present = step.filter((k) => q[k] !== undefined);

@@ -29,6 +29,7 @@ export function Badge({ tone = "slate", children, className, title }: { tone?: T
 
 export const TYPE_INFO: Record<string, { label: string; tone: Tone }> = {
   treatment: { label: "Treatment", tone: "brand" },
+  "fda-approved": { label: "FDA-approved treatment", tone: "brand" },
   trial: { label: "Clinical trial", tone: "sky" },
   publication: { label: "Publication", tone: "violet" },
   regulatory: { label: "FDA update", tone: "amber" },

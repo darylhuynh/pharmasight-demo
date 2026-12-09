@@ -80,6 +80,7 @@ function passagesFor(doc: SearchDoc, data: CoreData, trial: Trial | undefined): 
       ...fromClaims(t.claims.map((id) => data.claims[id]).filter((c) => c && c.kind !== "eligibility")),
     ];
   }
+  if (doc.type === "fda-approved") return fromClaims((doc.claims ?? []).map((id) => data.claims[id]).filter(Boolean));
   if (doc.type === "publication") {
     const cs = data.claimList.filter((c) => c.pub === doc.pmid);
     return [{ label: "Title", text: doc.title }, ...fromClaims(cs)];

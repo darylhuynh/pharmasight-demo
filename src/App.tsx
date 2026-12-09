@@ -13,6 +13,7 @@ import type { LazyKey } from "./lib/types";
 const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
 const DrugPage = lazy(() => import("./pages/Drug").then((m) => ({ default: m.DrugPage })));
 const OptionPage = lazy(() => import("./pages/Option").then((m) => ({ default: m.OptionPage })));
+const ApprovedPage = lazy(() => import("./pages/Approved").then((m) => ({ default: m.ApprovedPage })));
 const TrialPage = lazy(() => import("./pages/Trial").then((m) => ({ default: m.TrialPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 const ComparePage = lazy(() => import("./pages/Compare").then((m) => ({ default: m.ComparePage })));
@@ -75,6 +76,7 @@ export function App() {
                 <Route path="/search" element={<SearchRoute />} />
                 <Route path="/drug/:id" element={<DrugPage />} />
                 <Route path="/option/:id" element={<OptionPage />} />
+                <Route path="/approved/:id" element={<ApprovedPage />} />
                 <Route path="/trial/:id" element={<TrialPage />} />
                 <Route path="/compare/alk-inhibitors" element={<ComparePage />} />
                 <Route path="/patients" element={<NeedsData keys={VAULT}><PatientsPage /></NeedsData>} />

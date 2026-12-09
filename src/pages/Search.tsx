@@ -6,7 +6,7 @@ import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
-import { runSearch, type Result } from "../lib/search";
+import { runSearch, TYPE_RANK, type Result } from "../lib/search";
 import { useSaved } from "../lib/saved";
 import type { Trial } from "../lib/types";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
@@ -21,7 +21,7 @@ import { drugSideEffects, trialSideEffects } from "../lib/sideEffects";
 
 const TABS = [
   { id: "all", label: "All", types: [] as string[] },
-  { id: "treatment", label: "Treatments", types: ["treatment", "supportive-care", "local-treatment"] },
+  { id: "treatment", label: "Treatments", types: ["treatment", "fda-approved", "supportive-care", "local-treatment"] },
   { id: "trial", label: "Trials", types: ["trial"] },
   { id: "publication", label: "Publications", types: ["publication"] },
   { id: "regulatory", label: "FDA updates", types: ["regulatory"] },
@@ -29,6 +29,7 @@ const TABS = [
 ];
 const AVATAR: Record<string, [string, "brand" | "sky" | "violet" | "amber" | "rose" | "emerald"]> = {
   treatment: ["Rx", "brand"],
+  "fda-approved": ["Rx", "brand"],
   "supportive-care": ["Rx", "emerald"],
   "local-treatment": ["Rx", "brand"],
   trial: ["CT", "sky"],
@@ -126,7 +127,8 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       external={d.external}
       flairs={
         <>
-          {d.type === "treatment" && !d.id.startsWith("option-") && <Badge tone="emerald">FDA-approved</Badge>}
+          {(d.type === "fda-approved" || (d.type === "treatment" && !d.id.startsWith("option-"))) && <Badge tone="emerald">FDA-approved</Badge>}
+          {d.type === "fda-approved" && <Badge>Not yet reviewed</Badge>}
           {TREAT_TYPES.includes(d.type) && drug && <SideEffectsBadge status={drugSideEffects(drug)} />}
           {d.type === "trial" && trials[d.id] && <SideEffectsBadge status={trialSideEffects(trials[d.id])} />}
           {(d.type === "trial" || d.type === "publication") && drug?.brand && (
@@ -200,7 +202,7 @@ interface Filters {
   us?: boolean;
 }
 const QUALITY_LABEL: Record<Quality, string> = { strong: "Highly relevant (85%+)", good: "Relevant (60–84%)", weak: "Less relevant", none: "Not a match" };
-const TREAT_TYPES = ["treatment", "supportive-care", "local-treatment"];
+const TREAT_TYPES = ["treatment", "fda-approved", "supportive-care", "local-treatment"];
 
 function qualityOf(r: Result): Quality {
   if (r.m.excludedReasons.length) return "none";
@@ -329,13 +331,14 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
   const treat: Result[] = [];
   for (const r of ok) {
     const id = r.doc.drug;
-    if (TREAT_TYPES.includes(r.doc.type) && id && drugs[id] && !seen.has(id)) {
+    if (TREAT_TYPES.includes(r.doc.type) && id && (drugs[id] || r.doc.type === "fda-approved") && !seen.has(id)) {
       seen.add(id);
       treat.push(r);
     }
   }
   const selected = treat.find((r) => r.doc.drug === pick) ?? treat[0];
   const drug = selected ? drugs[selected.doc.drug!] : null;
+  const approvedOnly = selected && !drug && selected.doc.type === "fda-approved" ? selected.doc : null;
   const trialRes = ok.filter((r) => r.doc.type === "trial");
   const recruiting = trialRes.filter((r) => r.doc.status === "RECRUITING");
   const phase3 = trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3"));
@@ -371,16 +374,29 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
       </p>
       {!facets.disease && !facets.biomarker && <p className="mt-1 text-xs text-slate-500">Add a cancer type, test result, or past treatment to narrow this down.</p>}
 
-      {drug && (
+      {(drug || approvedOnly) && (
         <div className="mt-4">
           <SumBlock icon={Pill} title="Treatments" n={count(TREAT_TYPES)} onOpen={() => onTab("treatment")}>
             <div className="mt-1 flex flex-wrap gap-1.5">
               {treat.slice(0, 6).map((r) => (
                 <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} title={`Relevance to your search: ${r.m.pct}%. ${RELEVANCE_HELP}`} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
-                  {drugs[r.doc.drug!].name}
+                  {drugs[r.doc.drug!]?.name ?? r.doc.title.replace(/\s*\(.*\)$/, "")}
                 </button>
               ))}
             </div>
+            {approvedOnly && (
+              <div className="mt-2 rounded-xl bg-soft px-3 py-2 text-sm dark:bg-slate-900">
+                <Link to={approvedOnly.href} className="font-semibold text-slate-900 hover:underline dark:text-white">
+                  {approvedOnly.title}
+                </Link>
+                <span className="ml-2 text-xs text-slate-500">FDA-approved · not yet reviewed by a curator</span>
+                <p className="mt-1 leading-relaxed">
+                  Latest FDA approval: “{approvedOnly.statement}”
+                  {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
+                </p>
+              </div>
+            )}
+            {drug && (
             <div className="mt-2 rounded-xl bg-soft px-3 py-2 dark:bg-slate-900">
               <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
                 <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}`} className="font-semibold text-slate-900 hover:underline dark:text-white">
@@ -401,7 +417,8 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
                 )}
               </div>
             </div>
-            {(drug.id === "alectinib" || drug.id === "lorlatinib") && (
+            )}
+            {drug && (drug.id === "alectinib" || drug.id === "lorlatinib") && (
               <div className="mt-2 rounded-xl border border-ai-200 bg-ai-50/40 px-3 py-2 text-sm dark:border-ai-700/50 dark:bg-ai-700/10">
                 <span className="font-semibold">{classAlk.fit_scenario.title}</span> <TemplateText t={classAlk.fit_scenario.subgroup} citeOnce />{" "}
                 <Link to="/compare/alk-inhibitors" className="whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
@@ -611,7 +628,7 @@ export function SearchPage() {
     const bucket = (r: Result) => (r.m.excludedReasons.length ? 0 : r.m.pct >= 85 ? 3 : r.m.pct >= 60 ? 2 : 1);
     if (sort === "newest") rs = [...rs].sort(byDate);
     else if (sort === "oldest") rs = [...rs].sort((a, b) => (a.doc.updated ? 0 : 1) - (b.doc.updated ? 0 : 1) || -byDate(a, b));
-    else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || byDate(a, b));
+    else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || (TYPE_RANK[a.doc.type] ?? 9) - (TYPE_RANK[b.doc.type] ?? 9) || byDate(a, b));
     if (filters.quality) return { ok: rs, capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
   }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
