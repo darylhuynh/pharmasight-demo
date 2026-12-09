@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { DataProvider, Loading, NeedsData, useData } from "./lib/data";
 import { PrefsProvider } from "./lib/prefs";
@@ -9,23 +9,38 @@ import { ToastProvider } from "./components/ui";
 import { HomePage } from "./pages/Home";
 import type { LazyKey } from "./lib/types";
 
-// Heavier pages load as separate chunks the first time they open.
-const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
-const DrugPage = lazy(() => import("./pages/Drug").then((m) => ({ default: m.DrugPage })));
-const OptionPage = lazy(() => import("./pages/Option").then((m) => ({ default: m.OptionPage })));
-const ApprovedPage = lazy(() => import("./pages/Approved").then((m) => ({ default: m.ApprovedPage })));
-const TrialPage = lazy(() => import("./pages/Trial").then((m) => ({ default: m.TrialPage })));
-const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
-const ComparePage = lazy(() => import("./pages/Compare").then((m) => ({ default: m.ComparePage })));
-const PatientsPage = lazy(() => import("./pages/Patients").then((m) => ({ default: m.PatientsPage })));
-const NewPatientPage = lazy(() => import("./pages/Patients").then((m) => ({ default: m.NewPatientPage })));
-const PatientPage = lazy(() => import("./pages/Patients").then((m) => ({ default: m.PatientPage })));
-const EditPatientPage = lazy(() => import("./pages/Patients").then((m) => ({ default: m.EditPatientPage })));
-const ReviewPage = lazy(() => import("./pages/Review").then((m) => ({ default: m.ReviewPage })));
-const DataPage = lazy(() => import("./pages/DataConsole").then((m) => ({ default: m.DataPage })));
-const CommunityPage = lazy(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
-const PostPage = lazy(() => import("./pages/Community").then((m) => ({ default: m.PostPage })));
-const HowWeCheckPage = lazy(() => import("./pages/HowWeCheck").then((m) => ({ default: m.HowWeCheckPage })));
+// Heavier pages load as separate chunks the first time they open. Chunk names change with every build and a deploy
+// removes the old ones, so a tab opened before a deploy can ask for a chunk that no longer exists; it then reloads once to
+// get the current build instead of going blank.
+const RELOADED_AT = "pharmasight-chunk-reload";
+function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(
+    (): Promise<{ default: T }> =>
+      load().catch((err) => {
+        const last = Number(sessionStorage.getItem(RELOADED_AT) ?? 0);
+        if (Date.now() - last < 10_000) throw err;
+        sessionStorage.setItem(RELOADED_AT, String(Date.now()));
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }),
+  );
+}
+const SearchPage = lazyPage(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
+const DrugPage = lazyPage(() => import("./pages/Drug").then((m) => ({ default: m.DrugPage })));
+const OptionPage = lazyPage(() => import("./pages/Option").then((m) => ({ default: m.OptionPage })));
+const ApprovedPage = lazyPage(() => import("./pages/Approved").then((m) => ({ default: m.ApprovedPage })));
+const TrialPage = lazyPage(() => import("./pages/Trial").then((m) => ({ default: m.TrialPage })));
+const SettingsPage = lazyPage(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
+const ComparePage = lazyPage(() => import("./pages/Compare").then((m) => ({ default: m.ComparePage })));
+const PatientsPage = lazyPage(() => import("./pages/Patients").then((m) => ({ default: m.PatientsPage })));
+const NewPatientPage = lazyPage(() => import("./pages/Patients").then((m) => ({ default: m.NewPatientPage })));
+const PatientPage = lazyPage(() => import("./pages/Patients").then((m) => ({ default: m.PatientPage })));
+const EditPatientPage = lazyPage(() => import("./pages/Patients").then((m) => ({ default: m.EditPatientPage })));
+const ReviewPage = lazyPage(() => import("./pages/Review").then((m) => ({ default: m.ReviewPage })));
+const DataPage = lazyPage(() => import("./pages/DataConsole").then((m) => ({ default: m.DataPage })));
+const CommunityPage = lazyPage(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
+const PostPage = lazyPage(() => import("./pages/Community").then((m) => ({ default: m.PostPage })));
+const HowWeCheckPage = lazyPage(() => import("./pages/HowWeCheck").then((m) => ({ default: m.HowWeCheckPage })));
 
 const VAULT: LazyKey[] = ["vault"];
 const VAULT_REVIEWS: LazyKey[] = ["vault", "reviews"];
