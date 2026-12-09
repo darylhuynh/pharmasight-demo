@@ -2,8 +2,12 @@ import type { AgeFacet, Facets, LineKey, SearchDoc, SexFacet, Tier } from "./typ
 
 // Design Section 5.4. Deterministic and explainable; in production this runs server-side (SEC-04).
 export interface QueryFacets {
-  area?: boolean;
-  disease?: "lung";
+  area?: string;
+  disease?: string;
+  // Values of the scope's concept facets, by facet (comorbidity: "osa", drug_class: "glp1").
+  concepts?: Record<string, string>;
+  // Numbers the searcher stated, by measure facet (bmi: 32, a1c: 8.1).
+  measures?: Record<string, number>;
   histology?: string;
   biomarker?: string;
   drug?: string;
@@ -31,12 +35,16 @@ export const WEIGHTS: Record<FacetKey, number> = {
   ancestry: 1,
   brain: 1,
   country: 1,
+  concepts: 0,
+  measures: 0,
 };
 
 export const TIER_SCORE: Record<Tier, number> = { specific: 1, included: 0.85, "not-stated": 0.6, excluded: 0 };
 
 export interface FacetScore {
   facet: FacetKey;
+  // For facet "concepts": which concept facet this score is for.
+  concept?: string;
   score: number;
   tier: string;
   reason?: string;
@@ -49,13 +57,19 @@ export interface MatchResult {
   capped: boolean;
   breakdown: FacetScore[];
   excludedReasons: string[];
+  // A different area or disease: ruled out, not just a weak match.
+  ruledOut?: boolean;
 }
 
-// Drug class without the generation ("ALK inhibitor"), from the published vocabulary; set once the data has loaded.
+// Drug class without the generation ("ALK inhibitor"), and the scopes' concept facets, from the published vocabulary;
+// set once the data has loaded.
 let CLASS_FAMILY: Record<string, string> = {};
-export function setDrugClasses(classes: Record<string, string>) {
+let CONCEPT_FACETS: Record<string, { label: string; weight: number; unit?: string }> = {};
+export function setSearchVocabulary(classes: Record<string, string>, facets: Record<string, { label: string; weight: number; unit?: string }>) {
   CLASS_FAMILY = Object.fromEntries(Object.entries(classes).map(([k, v]) => [k, v.replace(/\s*\(.*\)$/, "")]));
+  CONCEPT_FACETS = facets;
 }
+export const conceptLabel = (key: string) => CONCEPT_FACETS[key]?.label ?? key;
 
 function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: boolean } {
   if (!t) return { score: TIER_SCORE["not-stated"], tier: "not stated", excluded: false };
@@ -98,16 +112,21 @@ function scoreFacet(key: FacetKey, q: QueryFacets, f: Facets | null, doc: Search
   const claims = f?.claims ?? {};
   switch (key) {
     case "area":
-      return hierarchy(f ? (f.area === "oncology" ? 1 : 0) : 0.6, f ? "exact" : "not stated");
+      if (!f?.area) return hierarchy(0.6, "not stated");
+      return f.area === q.area ? hierarchy(1, "exact") : hierarchy(0, "unrelated", "A different area of medicine");
     case "disease": {
-      if (!f) return hierarchy(0.6, "not stated");
-      if (f.disease === "lung") {
-        const narrower = !q.histology && !q.biomarker && f.histology?.includes("nsclc");
+      if (!f?.disease) return hierarchy(0.6, "not stated");
+      const diseases = Array.isArray(f.disease) ? f.disease : [f.disease];
+      if (diseases.includes(q.disease!)) {
+        const narrower = q.disease === "lung" && !q.histology && !q.biomarker && f.histology?.includes("nsclc");
         return narrower ? hierarchy(0.9, "narrower", "Content is about non-small cell lung cancer") : hierarchy(1, "exact");
       }
-      if (f.disease === "solid") return hierarchy(0.7, "broader", reasons.disease ?? "Covers several cancer types");
+      if (diseases.includes("solid") && q.area === "oncology") return hierarchy(0.7, "broader", reasons.disease ?? "Covers several cancer types");
       return hierarchy(0, "unrelated");
     }
+    case "concepts":
+    case "measures":
+      return null;
     case "histology": {
       if (!f?.histology) return hierarchy(0.6, "not stated");
       if (f.histology.includes(q.histology!)) return hierarchy(1, "exact");
@@ -191,8 +210,10 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
   const breakdown: FacetScore[] = [];
   let num = 0;
   let den = 0;
+  // An FDA label's age limit is part of the approval, not a population detail, so it is never relaxed (GAP-65).
+  const labelAge = doc.type === "fda-approved" && !!doc.facets?.age;
   for (const key of Object.keys(WEIGHTS) as FacetKey[]) {
-    if (q[key] === undefined || q[key] === false || skip.has(key)) continue;
+    if (q[key] === undefined || q[key] === false || (skip.has(key) && !(key === "age" && labelAge))) continue;
     const s = scoreFacet(key, q, doc.facets, doc);
     if (!s) continue;
     breakdown.push({ facet: key, ...s });
@@ -200,9 +221,44 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
     num += w * s.score;
     den += w;
   }
+  // A scope's concept facets: the content names the value, names another value of the facet, or does not say.
+  if (!skip.has("concepts")) {
+    for (const [key, value] of Object.entries(q.concepts ?? {})) {
+      const named = doc.facets?.concepts?.[key];
+      const s = !named ? NOT_STATED : named.includes(value) ? hierarchy(1, "exact") : hierarchy(0.3, "different", `About a different ${conceptLabel(key).toLowerCase()}`);
+      breakdown.push({ facet: "concepts", ...s, concept: key });
+      const w = (CONCEPT_FACETS[key]?.weight ?? 1) * (confidence.concepts ?? 1);
+      num += w * s.score;
+      den += w;
+    }
+  }
+  // A stated measurement against the content's limits: inside, inside only with a weight-related condition, or outside.
+  if (!skip.has("measures")) {
+    for (const [key, v] of Object.entries(q.measures ?? {})) {
+      const r = doc.facets?.measures?.[key];
+      const label = conceptLabel(key);
+      const shown = `${label} ${v}${CONCEPT_FACETS[key]?.unit ?? ""}`;
+      let s: Omit<FacetScore, "facet">;
+      if (!r) s = NOT_STATED;
+      else {
+        const aboveMin = r.min === undefined || (r.min_inclusive ? v >= r.min : v > r.min);
+        const belowMax = r.max === undefined || (r.max_inclusive ? v <= r.max : v < r.max);
+        if (aboveMin && belowMax) s = tiered("included", r.reason, r.claims[0]);
+        else if (r.comorbid_min !== undefined && v >= r.comorbid_min && belowMax)
+          s = q.concepts?.comorbidity
+            ? tiered("included", `${r.reason}; you named a related condition`, r.claims[0])
+            : { score: 0.7, tier: "with a related condition", reason: `${r.reason}. At ${shown}, only with a weight-related condition`, claim: r.claims[0] };
+        else s = tiered("excluded", `${r.reason}. ${shown} is outside it`, r.claims[0]);
+      }
+      breakdown.push({ facet: "measures", ...s, concept: key });
+      const w = (CONCEPT_FACETS[key]?.weight ?? 1) * (confidence.measures ?? 1);
+      num += w * s.score;
+      den += w;
+    }
+  }
   if (den === 0) return { pct: 0, capped: false, breakdown, excludedReasons: [] };
-  // A different disease (L2) is not a "closest match"; L1 and L2 are never relaxed.
-  if (breakdown.some((b) => b.facet === "disease" && b.score === 0)) return { pct: 0, capped: false, breakdown, excludedReasons: [] };
+  // A different area (L1) or disease (L2) is not a "closest match"; L1 and L2 are never relaxed.
+  if (breakdown.some((b) => (b.facet === "disease" || b.facet === "area") && b.score === 0)) return { pct: 0, capped: false, breakdown, excludedReasons: [], ruledOut: true };
   let pct = Math.round((100 * num) / den);
   const excluded = breakdown.filter((b) => b.excluded);
   const capped = excluded.length > 0 && pct > 40;
@@ -211,7 +267,7 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
 }
 
 // Relaxation order (SRCH-04): population detail, stage, line, biomarker, histology. L1/L2 never relaxed.
-export const RELAX_ORDER: FacetKey[][] = [["sex", "age", "ancestry", "brain", "country"], ["stage"], ["line"], ["biomarker"], ["histology"]];
+export const RELAX_ORDER: FacetKey[][] = [["sex", "age", "ancestry", "brain", "country", "measures"], ["stage"], ["concepts"], ["line"], ["biomarker"], ["histology"]];
 
 export const FACET_LABEL: Record<FacetKey, string> = {
   area: "Area",
@@ -226,4 +282,6 @@ export const FACET_LABEL: Record<FacetKey, string> = {
   ancestry: "Ancestry",
   brain: "Brain mets",
   country: "Location",
+  concepts: "Related details",
+  measures: "Measurements",
 };

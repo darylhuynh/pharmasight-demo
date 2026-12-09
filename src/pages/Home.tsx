@@ -153,7 +153,7 @@ export function HomePage() {
           <SideCard title="Welcome back, Irene">
             <p className="text-sm">Search treatments and trials in your own words. Every number links to where it came from.</p>
             <div className="mt-3 space-y-1.5">
-              {[TOUR_QUERY, "enhertu lung side effects", "trials after lorlatinib brain mets"].map((q) => (
+              {[TOUR_QUERY, "enhertu lung side effects", "trials after lorlatinib brain mets", "weight-loss shots for sleep apnea"].map((q) => (
                 <Link key={q} to={`/search?q=${encodeURIComponent(q)}`} className="block truncate rounded-lg bg-white px-3 py-1.5 text-xs text-slate-700 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-300">
                   {q}
                 </Link>

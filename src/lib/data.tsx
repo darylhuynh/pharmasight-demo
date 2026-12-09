@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { setDrugClasses } from "./match";
+import { setSearchVocabulary } from "./match";
 import type { AppData, Claim, CoreData, LazyKey, SearchVocabulary, Trial } from "./types";
 
 // Loaded before the first screen: what Home, Search, and the drug and trial pages need.
@@ -36,7 +36,7 @@ async function loadCore(): Promise<CoreData> {
   const entries = await Promise.all(Object.entries(CORE_FILES).map(async ([key, file]) => [key, await fetchJson(file)] as const));
   const raw = Object.fromEntries(entries) as Record<keyof typeof CORE_FILES, unknown>;
   const claimList = raw.claims as Claim[];
-  setDrugClasses((raw.vocabulary as SearchVocabulary).drug_classes);
+  setSearchVocabulary((raw.vocabulary as SearchVocabulary).drug_classes, (raw.vocabulary as SearchVocabulary).facets);
   return {
     ...(raw as unknown as Omit<CoreData, "claims" | "claimList">),
     claimList,

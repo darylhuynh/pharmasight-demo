@@ -60,7 +60,7 @@ export function runSearch(index: SearchDoc[], q: QueryFacets, rawText: string, c
   if (n === 0) {
     results = results.filter((r) => r.keyword > 0).map((r) => ({ ...r, m: { ...r.m, pct: Math.round(r.keyword * 100) } }));
   } else {
-    results = results.filter((r) => r.m.pct >= 30 || r.keyword >= 0.5);
+    results = results.filter((r) => r.m.pct >= 30 || (r.keyword >= 0.5 && !r.m.ruledOut));
   }
   results.sort((a, b) => b.m.pct - a.m.pct || (TYPE_RANK[a.doc.type] ?? 9) - (TYPE_RANK[b.doc.type] ?? 9) || (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
   return { results, relaxed, facetCount: n };

@@ -93,9 +93,23 @@ export interface GlanceSetting {
   label: string;
 }
 
+// Limits on a measurement (BMI, HbA1c), read by rule from trial criteria or a label's indication, with the claims behind
+// them. comorbid_min: a lower limit that applies only with a weight-related condition.
+export interface MeasureRange {
+  min?: number;
+  min_inclusive?: boolean;
+  max?: number;
+  max_inclusive?: boolean;
+  comorbid_min?: number;
+  claims: string[];
+  reason: string;
+}
+
 export interface Facets {
   area?: string;
-  disease?: string;
+  disease?: string | string[];
+  concepts?: Record<string, string[]>;
+  measures?: Record<string, MeasureRange>;
   histology?: string[];
   biomarkers?: Record<string, "required" | "excluded" | "not-stated">;
   stage?: string[];
@@ -217,23 +231,37 @@ export interface Drug {
 
 // Design 5.6: concepts and synonyms generated from NCI Thesaurus and RxNorm by poc/pipeline/scope.py.
 export interface VocabularyEntry {
-  facet: "area" | "disease" | "histology" | "biomarker" | "drug";
+  // Built-in facets (area, disease, histology, biomarker, drug) or a scope's concept facet (comorbidity, drug_class).
+  facet: string;
+  scopes: string[];
   value: string;
   label: string;
   short?: string;
   broader?: string;
   // How much of the concept the collected scope covers (design 5.6, SRCH-22).
   coverage: "covered" | "partial" | "outside";
+  coverage_note?: string;
   synonyms: string[];
   sources: { ncit: string[]; rxnorm: string[] };
 }
 
+export interface ScopeInfo {
+  id: string;
+  name: string;
+  area: string;
+  facets: string[];
+}
+
 export interface SearchVocabulary {
   generated_at: string;
-  scope: string;
-  scope_name: string;
+  scopes: ScopeInfo[];
+  // Facets the scopes declare: how search labels, weighs, and asks about them. "measure" facets are numbers the searcher
+  // states (BMI 32), named by "terms" and plausible within "plausible".
+  facets: Record<string, { kind: "concept" | "measure"; label: string; weight: number; prompt: string | null; unit?: string; terms?: string[]; plausible?: [number, number] }>;
   line_keys: string[];
   entries: VocabularyEntry[];
+  // Search notices a scope shows when a search uses one of its terms or states an age under under_age (design 11.8).
+  notices: { id: string; scope: string | null; area: string | null; tone: "sky" | "amber"; title: string; text: string; terms: string[]; under_age?: number }[];
   drug_classes: Record<string, string>;
 }
 
@@ -300,8 +328,12 @@ export interface SearchDoc {
   subtitle?: string;
   facets: Facets | null;
   facets_source?: "curated" | "vocabulary";
-  // fda-approved results: the verified approval claims they show.
+  // fda-approved results: the verified approval claims they show, and whether a curator pointed to further facts.
   claims?: string[];
+  curated_facts?: boolean;
+  // A curator's plain-language summary (templates) and questions for the care team.
+  summary?: { what: string; who: string; how: string; results: string[]; safety: string[] };
+  questions?: string[];
   requires?: string;
   headline?: string;
   statement?: string;

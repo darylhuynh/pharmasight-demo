@@ -4,7 +4,7 @@ import { ExternalLink, Flag, Quote, ShieldCheck, TriangleAlert } from "lucide-re
 import { useData, useLazyData } from "../lib/data";
 import { ciText, CitationScope, dayLabel, displayValue, monthLabel, parseTemplate, sourceShort, useCite } from "../lib/claims";
 import type { Claim } from "../lib/types";
-import { FACET_LABEL, type MatchResult } from "../lib/match";
+import { conceptLabel, FACET_LABEL, type MatchResult } from "../lib/match";
 import { cx, Drawer, useToast } from "./ui";
 
 const DrawerCtx = createContext<(id: string) => void>(() => {});
@@ -217,7 +217,7 @@ export function TemplateText({ t, className, citeOnce }: { t: string; className?
   // Keep a unit that follows a number ("600 mg", "2 weeks") together with it, ahead of the citation mark.
   for (let i = 0; i < parts.length - 1; i++) {
     const next = parts[i + 1];
-    const m = parts[i].kind === "value" && next.kind === "text" ? /^ (mg\/kg|mg|months?|years?|weeks?|days?|hours?)\b/.exec(next.text) : null;
+    const m = parts[i].kind === "value" && next.kind === "text" ? /^ (mg\/kg|mg|months?|years?|weeks?|days?|hours?|percentage points)\b/.exec(next.text) : null;
     if (m) {
       parts[i] = { ...parts[i], text: parts[i].text + m[0] };
       parts[i + 1] = { ...next, text: next.text.slice(m[0].length) };
@@ -308,7 +308,7 @@ export function MatchReasons({ m }: { m: MatchResult }) {
         return (
           <li key={b.facet} className="flex gap-2">
             <span className={cx("w-9 shrink-0 text-right font-semibold tabular-nums", b.excluded ? "text-rose-600" : v >= 85 ? "text-emerald-600" : v >= 60 ? "text-slate-700 dark:text-slate-300" : "text-amber-600")}>{v}%</span>
-            <span className="w-24 shrink-0 text-slate-500">{FACET_LABEL[b.facet]}</span>
+            <span className="w-24 shrink-0 text-slate-500">{b.concept ? conceptLabel(b.concept) : FACET_LABEL[b.facet]}</span>
             <span className="text-slate-600 dark:text-slate-400">
               {b.reason ?? (v === 100 ? "Exact match" : b.tier)}
               {b.claim && <Cite id={b.claim} />}

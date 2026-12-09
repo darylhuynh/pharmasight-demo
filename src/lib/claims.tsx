@@ -55,6 +55,10 @@ export function fmtValue(raw: string, rawCi: (string | null)[] | null, fmt: stri
       return ci ? `${ci[0]} to ${ci[1]}` : "";
     case "usd":
       return `$${Math.round(parseFloat(value)).toLocaleString("en-US")}`;
+    case "abs":
+      return value.replace(/^[-−]/, "");
+    case "abspct":
+      return `${value.replace(/^[-−]/, "")}%`;
     default:
       return value;
   }

@@ -208,7 +208,7 @@ const LINE_AFTER: Record<string, QueryFacets["line"]> = { alectinib: "after-alec
 
 // Only these minimal, de-identified facets leave the vault for a search.
 export function facetsFor(rec: PatientRecord, treatmentsBefore?: Treatment[], brainOverride?: boolean, year?: number): QueryFacets {
-  const f: QueryFacets = { area: true };
+  const f: QueryFacets = { area: "oncology" };
   const site = (valueOf(rec, "site") ?? "").toLowerCase();
   const hist = (valueOf(rec, "histology") ?? field(rec, "histology")?.value ?? "").toLowerCase();
   if (site.includes("lung") || hist.includes("lung")) f.disease = "lung";

@@ -8,6 +8,8 @@ export type Intent = "learn" | "trials" | "safety" | "compare" | "plan" | "revie
 
 export interface Chip {
   facet: FacetKey;
+  // For facet "concepts": which concept facet the chip is for.
+  concept?: string;
   label: string;
   detail?: string;
   from?: string;
@@ -15,12 +17,15 @@ export interface Chip {
 
 export interface Prompt {
   facet: FacetKey;
+  concept?: string;
   question: string;
   options: { label: string; value: QueryFacets[FacetKey] }[];
 }
 
 export interface Interpretation {
   facets: QueryFacets;
+  // Search notices that apply (ids from the vocabulary): "which is best" questions, compounded medicines, children.
+  notices: string[];
   intent: Intent;
   chips: Chip[];
   prompts: Prompt[];
@@ -77,9 +82,14 @@ const entryOf = (vocab: SearchVocabulary, facet: VocabularyEntry["facet"], value
   vocab.entries.find((e) => e.facet === facet && (value === undefined || e.value === value));
 const plainName = (e: VocabularyEntry) => e.label.replace(/\s*\(.*\)$/, "");
 const lineLabel = (e: VocabularyEntry) => `After ${plainName(e).toLowerCase()}`;
+const BUILT_IN = new Set(["area", "disease", "histology", "biomarker", "drug"]);
+const scopeOf = (vocab: SearchVocabulary, e?: VocabularyEntry) => vocab.scopes.find((sc) => sc.id === e?.scopes[0]);
+const areaEntry = (vocab: SearchVocabulary, area?: string) => vocab.entries.find((e) => e.facet === "area" && e.value === area);
+// A disease with types (lung cancer: non-small cell, small cell) reads "any type" until one is chosen.
 const diseaseLabel = (vocab: SearchVocabulary, f: QueryFacets) => {
   const d = entryOf(vocab, "disease", f.disease);
-  return d ? (f.histology ? d.label : `${d.label}, any type`) : f.disease ?? "";
+  if (!d) return f.disease ?? "";
+  return f.histology || !scopeOf(vocab, d)?.facets.includes("histology") ? d.label : `${d.label}, any type`;
 };
 
 export interface Found {
@@ -135,6 +145,18 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
     }
   }
 
+  // Measurements the searcher states ("BMI 32", "A1c 8.1"), named by each measure facet's terms in the vocabulary.
+  for (const [key, def] of Object.entries(vocab.facets)) {
+    if (def.kind !== "measure" || !def.terms?.length) continue;
+    const names = def.terms.map((t) => t.toLowerCase()).sort((a, b) => b.length - a.length).map(termPattern).join("|");
+    const m = take(new RegExp(`(?<![a-z0-9])(?:${names})(?![a-z0-9])\\s*(?:of|is|=|:|at|around|about|~)?\\s*(\\d{1,2}(?:\\.\\d+)?)\\s*(?:%|kg/m2|kg/m²)?`));
+    const v = m ? parseFloat(m[1]) : NaN;
+    if (m && (!def.plausible || (v >= def.plausible[0] && v <= def.plausible[1]))) {
+      f.measures = { ...f.measures, [key]: v };
+      chips.push({ facet: "measures", concept: key, label: `${def.label} ${m[1]}${def.unit ?? ""}`, from: m[0].trim() });
+    }
+  }
+
   const read = readConcepts(text, vocab);
   const found = read.found;
   text = read.rest;
@@ -163,13 +185,27 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
     chips.push({ facet: "histology", label: hist.entry.label, from: hist.from });
   }
   const disease = first("disease");
-  if (disease || hist) {
-    f.disease = (disease?.entry ?? entryOf(vocab, "disease"))!.value as QueryFacets["disease"];
+  const diseaseEntry = disease?.entry ?? (hist ? vocab.entries.find((e) => e.facet === "disease" && e.scopes.includes(hist.entry.scopes[0])) : undefined);
+  if (diseaseEntry) {
+    f.disease = diseaseEntry.value;
     chips.push({ facet: "disease", label: diseaseLabel(vocab, f), from: disease?.from });
   }
-  if (first("area") || f.disease) {
-    f.area = true;
-    chips.unshift({ facet: "area", label: entryOf(vocab, "area")?.label ?? "Oncology" });
+  // A scope's own facets (related condition, medicine type): the first value named for each.
+  for (const x of [...found].sort((a, b) => a.at - b.at)) {
+    if (BUILT_IN.has(x.entry.facet) || f.concepts?.[x.entry.facet]) continue;
+    f.concepts = { ...f.concepts, [x.entry.facet]: x.entry.value };
+    chips.push({ facet: "concepts", concept: x.entry.facet, label: x.entry.label, from: x.from });
+  }
+  // A scope's own facets imply its area ("weight-loss shots for sleep apnea"); drugs do not, since a drug can span areas.
+  const conceptEntry = found.find((x) => !BUILT_IN.has(x.entry.facet))?.entry;
+  const measureScope = vocab.scopes.find((sc) => Object.keys(f.measures ?? {}).some((k) => sc.facets.includes(k)));
+  const area = first("area")?.entry ?? areaEntry(vocab, scopeOf(vocab, diseaseEntry ?? conceptEntry)?.area ?? measureScope?.area);
+  if (area) {
+    f.area = area.value;
+    chips.unshift({ facet: "area", label: area.label });
+  } else if (drug && drug.entry.scopes.length === 1) {
+    // A drug in one scope keeps the search in that scope's area, without adding a chip the user did not type.
+    f.area = scopeOf(vocab, drug.entry)?.area;
   }
 
   const stage = take(/\b(stage (?:iv|4)|metastatic|advanced|spread|widespread|mets)\b/);
@@ -219,14 +255,26 @@ export function interpret(raw: string, vocab: SearchVocabulary, persona: "caregi
 
   // Never infer a sub-type from demographics (SRCH-16).
   if (f.disease && !f.biomarker && f.ancestry) notes.push("Some genetic sub-types are more common in some populations, but we did not assume one from ancestry. Add a test result to narrow the results.");
-  return { facets: f, intent, chips, prompts: promptsFor(f, vocab), notes, unrecognized, goal };
+  return { facets: f, intent, chips, prompts: promptsFor(f, vocab), notes, unrecognized, goal, notices: noticesFor(raw, f, vocab) };
+}
+
+// A notice applies when the search is in its scope's area (or names no area) and uses one of its terms, or states an
+// age under its limit.
+export function noticesFor(raw: string, f: QueryFacets, vocab: SearchVocabulary): string[] {
+  const text = ` ${raw.toLowerCase().replace(/[,;()?!.]/g, " ").replace(/\s+/g, " ")} `;
+  return (vocab.notices ?? [])
+    .filter((n) => n.area == null || !f.area || f.area === n.area)
+    .filter((n) => n.terms.some((t) => new RegExp(`(?<![a-z0-9])${termPattern(t.toLowerCase())}(?![a-z0-9])`).test(text)) || (n.under_age !== undefined && f.age !== undefined && f.age < n.under_age && (!!f.area || !!f.disease)))
+    .map((n) => n.id);
 }
 
 export function chipsFromFacets(f: QueryFacets, vocab: SearchVocabulary): Chip[] {
   const out: Chip[] = [];
   const label = (facet: VocabularyEntry["facet"], value?: string) => (value ? entryOf(vocab, facet, value)?.label ?? value : "");
-  if (f.area) out.push({ facet: "area", label: entryOf(vocab, "area")?.label ?? "Oncology" });
+  if (f.area) out.push({ facet: "area", label: areaEntry(vocab, f.area)?.label ?? f.area });
   if (f.disease) out.push({ facet: "disease", label: diseaseLabel(vocab, f) });
+  for (const [key, value] of Object.entries(f.concepts ?? {})) out.push({ facet: "concepts", concept: key, label: label(key, value) });
+  for (const [key, value] of Object.entries(f.measures ?? {})) out.push({ facet: "measures", concept: key, label: `${vocab.facets[key]?.label ?? key} ${value}${vocab.facets[key]?.unit ?? ""}` });
   if (f.histology) out.push({ facet: "histology", label: label("histology", f.histology) });
   if (f.biomarker) out.push({ facet: "biomarker", label: label("biomarker", f.biomarker) });
   if (f.drug) out.push({ facet: "drug", label: label("drug", f.drug) });
@@ -246,22 +294,29 @@ export function chipsFromFacets(f: QueryFacets, vocab: SearchVocabulary): Chip[]
   return out;
 }
 
-// Refinement prompts (SRCH-12), from the vocabulary: its cancer types, its top-level sub-types, the narrower sub-types
-// of a broad one (HER2 -> mutation or IHC 3+), and the drugs that have a line of therapy in the evidence.
+// Refinement prompts (SRCH-12), from the vocabulary and the facets of the scope the disease belongs to: its types, its
+// top-level sub-types, the narrower sub-types of a broad one (HER2 -> mutation or IHC 3+), the drugs that have a line of
+// therapy in the evidence, and the scope's own facets that ask a question (related condition).
 export function promptsFor(f: QueryFacets, vocab: SearchVocabulary): Prompt[] {
   const prompts: Prompt[] = [];
   const option = (e: VocabularyEntry) => ({ label: e.short ?? e.label, value: e.value });
-  const of = (facet: VocabularyEntry["facet"]) => vocab.entries.filter((e) => e.facet === facet);
-  if (f.disease && !f.histology && !f.biomarker) prompts.push({ facet: "histology", question: "Do you know the type?", options: of("histology").map(option) });
-  if (f.disease && !f.biomarker) {
+  const scope = scopeOf(vocab, f.disease ? entryOf(vocab, "disease", f.disease) : undefined);
+  const has = (facet: string) => !!scope?.facets.includes(facet);
+  const of = (facet: VocabularyEntry["facet"]) => vocab.entries.filter((e) => e.facet === facet && (!scope || e.scopes.includes(scope.id)));
+  if (has("histology") && !f.histology && !f.biomarker) prompts.push({ facet: "histology", question: "Do you know the type?", options: of("histology").map(option) });
+  if (has("biomarker") && !f.biomarker) {
     prompts.push({ facet: "biomarker", question: "Has the tumor been tested for genetic changes?", options: of("biomarker").filter((e) => !e.broader).map(option) });
+  }
+  for (const key of scope?.facets ?? []) {
+    const ask = vocab.facets[key]?.prompt;
+    if (ask && !f.concepts?.[key]) prompts.push({ facet: "concepts", concept: key, question: ask, options: of(key).map(option) });
   }
   const narrower = of("biomarker").filter((e) => f.biomarker && e.broader === f.biomarker);
   if (narrower.length) {
     const broad = entryOf(vocab, "biomarker", f.biomarker)!;
     prompts.push({ facet: "biomarker", question: `Which ${broad.short ?? broad.label} result?`, options: narrower.map(option) });
   }
-  if (f.disease && !f.stage) prompts.push({ facet: "stage", question: "Stage?", options: [{ label: "Early (after surgery)", value: "resected" }, { label: "Metastatic", value: "metastatic" }] });
+  if (has("stage") && !f.stage) prompts.push({ facet: "stage", question: "Stage?", options: [{ label: "Early (after surgery)", value: "resected" }, { label: "Metastatic", value: "metastatic" }] });
   const short = f.biomarker ? entryOf(vocab, "biomarker", f.biomarker)?.short : undefined;
   const lineDrugs = of("drug").filter((e) => vocab.line_keys.includes(`after-${e.value}`) && short && vocab.drug_classes[e.value]?.startsWith(`${short} `));
   if (lineDrugs.length && f.stage === "metastatic" && !f.line) {
@@ -271,19 +326,25 @@ export function promptsFor(f: QueryFacets, vocab: SearchVocabulary): Prompt[] {
 }
 
 export interface Coverage {
-  // Concepts in the search that the collected scope does not cover.
+  // Concepts in the search that the collected scopes do not cover.
   outside: VocabularyEntry[];
-  // The search names a broad disease of which the scope is one part, with no narrower concept.
-  partial: boolean;
-  scope: string;
+  // The search names a disease the collected scopes cover only part of, with nothing narrower: what is covered.
+  partial: string | null;
+  // What the scope of the searched concepts covers, in a sentence ("non-small cell lung cancer with ALK or HER2 alterations").
+  covers: string;
 }
 
-// Coverage gating (SRCH-22): which searched concepts fall outside the collected scope.
+// Coverage gating (SRCH-22): which searched concepts fall outside the collected scopes, and which only partly inside.
 export function coverageOf(f: QueryFacets, vocab: SearchVocabulary): Coverage {
-  const named = ([["disease", f.disease], ["histology", f.histology], ["biomarker", f.biomarker], ["drug", f.drug]] as const)
-    .map(([facet, value]) => (value ? entryOf(vocab, facet, value) : undefined))
-    .filter((e): e is VocabularyEntry => !!e);
+  const named = [
+    ...([["disease", f.disease], ["histology", f.histology], ["biomarker", f.biomarker], ["drug", f.drug]] as const).map(([facet, value]) => (value ? entryOf(vocab, facet, value) : undefined)),
+    ...Object.entries(f.concepts ?? {}).map(([facet, value]) => entryOf(vocab, facet, value)),
+  ].filter((e): e is VocabularyEntry => !!e);
   const outside = named.filter((e) => e.coverage === "outside");
-  const narrowed = named.some((e) => (e.facet === "histology" || e.facet === "biomarker") && e.coverage === "covered");
-  return { outside, partial: !outside.length && !!f.disease && !narrowed, scope: vocab.scope_name };
+  const disease = f.disease ? entryOf(vocab, "disease", f.disease) : undefined;
+  const scope = scopeOf(vocab, outside[0] ?? disease);
+  const covers = scope ? scope.name.charAt(0).toLowerCase() + scope.name.slice(1) : "";
+  const narrowed = named.some((e) => e !== disease && e.facet !== "drug" && e.coverage === "covered");
+  const partial = !outside.length && disease?.coverage === "partial" && !narrowed ? disease.coverage_note ?? `The evidence collected so far covers ${covers}. Other types are not collected yet.` : null;
+  return { outside, partial, covers };
 }

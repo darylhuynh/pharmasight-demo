@@ -5,10 +5,10 @@ import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
-import { FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
+import { conceptLabel, FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, TYPE_RANK, type Result } from "../lib/search";
 import { useSaved } from "../lib/saved";
-import type { Trial } from "../lib/types";
+import type { SearchVocabulary, Trial } from "../lib/types";
 import { CitationScope, monthLabel, dayLabel } from "../lib/claims";
 import { Main, SideCard } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
@@ -40,9 +40,17 @@ const AVATAR: Record<string, [string, "brand" | "sky" | "violet" | "amber" | "ro
 const BIO: Record<string, string> = { alk: "ALK-positive", her2mut: "HER2-mutant", her2ihc3: "HER2-positive (IHC 3+)", her2: "HER2-altered", egfr: "EGFR-mutant" };
 const LINE: Record<string, string> = { "first-line": "as a first treatment", "after-alectinib": "after alectinib", "after-lorlatinib": "after lorlatinib", "after-crizotinib": "after crizotinib", "after-any": "after earlier treatment" };
 
-function understood(f: QueryFacets): string {
+function understood(f: QueryFacets, vocab: SearchVocabulary): string {
+  const named = (facet: string, value?: string) => vocab.entries.find((e) => e.facet === facet && e.value === value)?.label.toLowerCase();
+  if (f.area && f.area !== "oncology") {
+    const conds = Object.entries(f.concepts ?? {}).filter(([k]) => k !== "drug_class").map(([k, v]) => named(k, v));
+    const kind = f.concepts?.drug_class ? named("drug_class", f.concepts.drug_class) : undefined;
+    const subject = named("disease", f.disease) ?? named("area", f.area);
+    const stated = Object.entries(f.measures ?? {}).map(([k, v]) => `${vocab.facets[k]?.label ?? k} ${v}${vocab.facets[k]?.unit ?? ""}`);
+    return `Evidence${kind ? ` on ${kind}` : ""} for ${subject}${conds.length ? ` with ${conds.join(" and ")}` : ""}${stated.length ? `, at ${stated.join(" and ")}` : ""}.`;
+  }
   const bits = [f.biomarker ? BIO[f.biomarker] : "", f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease ? "lung cancer" : ""].filter(Boolean);
-  if (!bits.length && !f.stage && !f.line && !f.brain) return "All cancer types we cover (mostly lung cancer with ALK or HER2 changes).";
+  if (!bits.length && !f.stage && !f.line && !f.brain) return `Everything we cover: ${vocab.scopes.map((sc) => sc.name.charAt(0).toLowerCase() + sc.name.slice(1)).join("; ")}.`;
   let s = bits.length ? `Evidence for ${bits.join(" ")}` : "Evidence";
   if (f.stage === "metastatic") s += " that has spread";
   if (f.line) s += `, ${LINE[f.line]}`;
@@ -128,7 +136,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
       flairs={
         <>
           {(d.type === "fda-approved" || (d.type === "treatment" && !d.id.startsWith("option-"))) && <Badge tone="emerald">FDA-approved</Badge>}
-          {d.type === "fda-approved" && <Badge>Not yet reviewed</Badge>}
+          {d.type === "fda-approved" && !d.curated_facts && <Badge>Not yet reviewed</Badge>}
           {TREAT_TYPES.includes(d.type) && drug && <SideEffectsBadge status={drugSideEffects(drug)} />}
           {d.type === "trial" && trials[d.id] && <SideEffectsBadge status={trialSideEffects(trials[d.id])} />}
           {(d.type === "trial" || d.type === "publication") && drug?.brand && (
@@ -172,7 +180,7 @@ function ResultPost({ r, safety = false }: { r: Result; safety?: boolean }) {
           <TemplateText t={sideEffects} citeOnce />
         </span>
       ) : (
-        d.headline && <TemplateText t={d.headline} />
+        d.headline && <TemplateText t={d.headline} citeOnce={d.type === "fda-approved"} />
       )}
       {safety && d.type === "trial" && <span className="block text-slate-600 dark:text-slate-400">{trialSafety(trials[d.id])}</span>}
       {d.statement && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{d.statement}”</span>}
@@ -322,7 +330,7 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
 }
 
 function Summary({ results, facets, onTab, safety }: { results: Result[]; facets: QueryFacets; onTab: (t: string) => void; safety: boolean }) {
-  const { drugs, trials, publications, app, classAlk } = useData();
+  const { drugs, trials, publications, app, classAlk, vocabulary } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
   const ok = results.filter((r) => !r.m.excludedReasons.length);
@@ -339,6 +347,9 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
   const selected = treat.find((r) => r.doc.drug === pick) ?? treat[0];
   const drug = selected ? drugs[selected.doc.drug!] : null;
   const approvedOnly = selected && !drug && selected.doc.type === "fda-approved" ? selected.doc : null;
+  // Outside oncology, the care-team questions come from the curated drug results the search returned.
+  const careQuestions = facets.area && facets.area !== "oncology" ? [...new Set(treat.flatMap((r) => r.doc.questions ?? []))] : [];
+  const headlined = treat.filter((r) => r.doc.headline).length;
   const trialRes = ok.filter((r) => r.doc.type === "trial");
   const recruiting = trialRes.filter((r) => r.doc.status === "RECRUITING");
   const phase3 = trialRes.filter((r) => trials[r.doc.id]?.phases.includes("PHASE3"));
@@ -361,7 +372,7 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
         <Pin className="h-3.5 w-3.5" /> Summary
       </div>
       <p className="text-sm leading-relaxed">
-        {understood(facets)} Found{" "}
+        {understood(facets, vocabulary)} Found{" "}
         {nums.map(([id, n, label], i) => (
           <span key={id}>
             {i > 0 && (i === nums.length - 1 ? ", and " : ", ")}
@@ -384,14 +395,22 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
                 </button>
               ))}
             </div>
+            {headlined > 1 && (
+              <p className="mt-2 text-xs text-slate-500">These results come from different trials, with different people and lengths of follow-up, so they are not a head-to-head comparison.</p>
+            )}
             {approvedOnly && (
               <div className="mt-2 rounded-xl bg-soft px-3 py-2 text-sm dark:bg-slate-900">
                 <Link to={approvedOnly.href} className="font-semibold text-slate-900 hover:underline dark:text-white">
                   {approvedOnly.title}
                 </Link>
-                <span className="ml-2 text-xs text-slate-500">FDA-approved · not yet reviewed by a curator</span>
-                <p className="mt-1 leading-relaxed">
-                  Latest FDA approval: “{approvedOnly.statement}”
+                <span className="ml-2 text-xs text-slate-500">FDA-approved · {approvedOnly.summary ? "summary by a curator" : approvedOnly.curated_facts ? "facts checked by a curator" : "not yet reviewed by a curator"}</span>
+                {approvedOnly.headline && (
+                  <p className="mt-1 leading-relaxed">
+                    <TemplateText t={approvedOnly.headline} citeOnce />
+                  </p>
+                )}
+                <p className="mt-1 leading-relaxed text-slate-600 dark:text-slate-400">
+                  FDA label: “{approvedOnly.statement}”
                   {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
                 </p>
               </div>
@@ -488,7 +507,14 @@ function Summary({ results, facets, onTab, safety }: { results: Result[]; facets
       <button onClick={() => setQs(!qs)} className="mt-4 flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
         Questions for your care team {qs ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
-      {qs && (
+      {qs && careQuestions.length > 0 && (
+        <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700 dark:text-slate-300">
+          {careQuestions.map((q) => (
+            <li key={q}>{q}</li>
+          ))}
+        </ul>
+      )}
+      {qs && !careQuestions.length && (
         <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700 dark:text-slate-300">
           {facets.biomarker === "alk" && facets.line && facets.line !== "first-line" && (
             <li>
@@ -646,15 +672,24 @@ export function SearchPage() {
     if (t !== "trial" && t !== "all") setFilters({ quality: filters.quality, since: filters.since });
   };
 
-  const remove = (f: FacetKey) => {
+  const remove = (f: FacetKey, concept?: string) => {
     const next = { ...facets };
-    delete next[f];
+    if (concept && f === "measures") {
+      const rest = { ...next.measures };
+      delete rest[concept];
+      next.measures = Object.keys(rest).length ? rest : undefined;
+    } else if (concept) {
+      const rest = { ...next.concepts };
+      delete rest[concept];
+      next.concepts = Object.keys(rest).length ? rest : undefined;
+    } else delete next[f];
     if (f === "disease") delete next.histology;
     setFacets(next);
     setEdited(true);
   };
-  const add = (f: FacetKey, v: QueryFacets[FacetKey]) => {
-    setFacets({ ...facets, [f]: v, ...(f === "histology" ? { disease: "lung" as const, area: true } : {}) });
+  const add = (f: FacetKey, v: QueryFacets[FacetKey], concept?: string) => {
+    if (concept) setFacets({ ...facets, concepts: { ...facets.concepts, [concept]: String(v) } });
+    else setFacets({ ...facets, [f]: v, ...(f === "histology" ? { disease: "lung", area: "oncology" } : {}) });
     setEdited(true);
   };
 
@@ -663,7 +698,7 @@ export function SearchPage() {
       <Main narrow>
         <div className="py-16 text-center">
           <h1 className="text-xl font-semibold">Search the evidence</h1>
-          <p className="mt-1 text-sm text-slate-500">Try “ALK+ lung cancer after alectinib” or “Enhertu side effects”.</p>
+          <p className="mt-1 text-sm text-slate-500">Try “ALK+ lung cancer after alectinib”, “Enhertu side effects”, or “Wegovy vs Zepbound”.</p>
         </div>
       </Main>
     );
@@ -769,10 +804,10 @@ export function SearchPage() {
             </span>
           )}
           {chips.filter((c) => facets[c.facet] !== undefined).map((c) => (
-            <span key={c.facet + c.label} title={c.detail ?? FACET_LABEL[c.facet]} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
+            <span key={c.facet + c.label} title={c.detail ?? (c.concept ? conceptLabel(c.concept) : FACET_LABEL[c.facet])} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
               {c.label}
               {rec && source[c.facet] && <span className="text-[10px] font-semibold uppercase opacity-70">{source[c.facet] === "you" ? "you added" : source[c.facet] === "inferred" ? "inferred, counts less" : "recorded"}</span>}
-              <button onClick={() => remove(c.facet)} aria-label={`Remove ${c.label}`} className="rounded-full hover:bg-brand-100">
+              <button onClick={() => remove(c.facet, c.concept)} aria-label={`Remove ${c.label}`} className="rounded-full hover:bg-brand-100">
                 <X className="h-3 w-3" />
               </button>
             </span>
@@ -784,7 +819,7 @@ export function SearchPage() {
               <div key={p.facet + p.question} className="flex flex-wrap items-center gap-1 text-xs">
                 <span className="text-slate-500">{p.question}</span>
                 {p.options.map((o) => (
-                  <button key={String(o.value)} onClick={() => add(p.facet, o.value)} className="chip border-line bg-white text-slate-700 hover:border-brand-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                  <button key={String(o.value)} onClick={() => add(p.facet, o.value, p.concept)} className="chip border-line bg-white text-slate-700 hover:border-brand-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
                     <Plus className="h-3 w-3" /> {o.label}
                   </button>
                 ))}
@@ -793,7 +828,7 @@ export function SearchPage() {
           </div>
         )}
         {outcome.relaxed.length > 0 && <p className="mt-2 px-3 text-xs text-sky-700 dark:text-sky-300">Few results matched every detail, so we widened: {outcome.relaxed.join("; ")}.</p>}
-        {base?.intent === "compare" && (
+        {base?.intent === "compare" && (!facets.area || facets.area === "oncology") && (!facets.drug || data.classAlk.drugs.includes(facets.drug)) && (
           <Link to="/compare/alk-inhibitors" className="mx-3 mt-2 block text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300">
             Compare ALK inhibitors side by side →
           </Link>
@@ -819,15 +854,24 @@ export function SearchPage() {
           )}
           <SortMenu value={sort} onChange={setSort} />
         </div>
-        {coverage.partial && (
-          <p className="mt-2 px-3 text-xs text-slate-500">
-            The evidence collected so far covers {coverage.scope.charAt(0).toLowerCase() + coverage.scope.slice(1)}. Other types are not collected yet.
-          </p>
-        )}
+        {coverage.partial && <p className="mt-2 px-3 text-xs text-slate-500">{coverage.partial}</p>}
+        {(base?.notices ?? []).map((id) => {
+          const n = data.vocabulary.notices.find((x) => x.id === id);
+          return n ? (
+            <div key={id} className="mx-3 mt-3">
+              <Notice tone={n.tone} title={n.title}>
+                <TemplateText t={n.text} />
+              </Notice>
+            </div>
+          ) : null;
+        })}
+        {(base?.notes ?? []).map((t) => (
+          <p key={t} className="mt-2 px-3 text-xs text-slate-500">{t}</p>
+        ))}
         {coverage.outside.length > 0 && (
           <div className="mx-3 mt-3">
             <Notice tone="sky" title={`${coverage.outside.map((e) => e.label).join(" and ")} ${coverage.outside.length > 1 ? "are" : "is"} not covered yet.`}>
-              The evidence collected so far covers {coverage.scope.charAt(0).toLowerCase() + coverage.scope.slice(1)}. Results below would be the closest matches from that evidence, not evidence about your search.{" "}
+              The evidence collected so far covers {coverage.covers}. Results below would be the closest matches from that evidence, not evidence about your search.{" "}
               {gated ? (
                 <button onClick={() => setClosestAnyway(true)} className="font-semibold underline">
                   Show the closest matches anyway
