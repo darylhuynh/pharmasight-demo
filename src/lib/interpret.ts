@@ -50,7 +50,8 @@ export function termPattern(term: string): string {
     .replace(/ /g, "[\\s-]+");
 }
 
-export const bounded = (alts: string) => new RegExp(`(?<![a-z0-9])(?:${alts})(?![a-z0-9])`);
+// A trailing "s" is allowed so plurals match ("HER2 mutations"), as in the pipeline's term_regex.
+export const bounded = (alts: string) => new RegExp(`(?<![a-z0-9])(?:${alts})s?(?![a-z0-9])`);
 
 const cache = new WeakMap<SearchVocabulary, Compiled>();
 
