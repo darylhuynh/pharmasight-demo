@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ArrowBigDown, ArrowBigUp, ArrowLeft, Heart, MessageSquare, Share2, ShieldAlert } from "lucide-react";
+import { ArrowBigDown, ArrowBigUp, ArrowLeft, Bookmark, BookmarkCheck, Heart, MessageSquare, Share2, ShieldAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
+import { useSaved } from "../lib/saved";
 import { CitationScope } from "../lib/claims";
 import type { Comment, Community, Post } from "../lib/types";
 import { Main, SideCard } from "../components/Shell";
@@ -431,6 +432,7 @@ export function PostPage() {
   const prefs = usePrefs();
   const support = useSupport();
   const toast = useToast();
+  const savedItems = useSaved();
   const { local, add } = useLocalComments(id);
   const [sort, setSort] = useState<"best" | "new">("best");
   const p = app.community.find((x) => x.id === id);
@@ -441,6 +443,7 @@ export function PostPage() {
   const seeded = [...(p.comments_list ?? [])].sort((a, b) => (sort === "best" ? b.upvotes - a.upvotes : 0));
   const thread = [...top, ...seeded];
   const supported = (prefs.sentRewards[p.id] ?? []).includes("heart");
+  const saved = savedItems.isSaved(p.id);
   return (
     <CitationScope>
       <Main
@@ -495,6 +498,9 @@ export function PostPage() {
               <Heart className={cx("h-4 w-4", supported && "fill-current")} /> Support
             </button>
           )}
+          <button onClick={() => { savedItems.toggle(p.id); toast(saved ? "Removed" : "Saved"); }} className={cx("action", saved && "!bg-slate-200 dark:!bg-slate-700")}>
+            {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />} {saved ? "Saved" : "Save"}
+          </button>
           <button onClick={() => toast("Link copied")} className="action">
             <Share2 className="h-4 w-4" /> Share
           </button>

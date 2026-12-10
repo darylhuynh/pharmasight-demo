@@ -209,11 +209,9 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
       }
       tools={
         <>
-          {!d.external && d.type !== "community" && (
-            <IconBtn label={saved ? "Saved" : "Save"} onClick={() => { savedItems.toggle(d.id); toast(saved ? "Removed" : "Saved"); }} active={saved}>
-              {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
-            </IconBtn>
-          )}
+          <IconBtn label={saved ? "Saved" : "Save"} onClick={() => { savedItems.toggle(d.id); toast(saved ? "Removed" : "Saved"); }} active={saved}>
+            {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
+          </IconBtn>
           <IconBtn label="Search within" onClick={() => setWithin(!within)} active={within}>
             <SearchIcon className="h-4 w-4" />
           </IconBtn>
