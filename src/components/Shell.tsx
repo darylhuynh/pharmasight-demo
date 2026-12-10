@@ -1,10 +1,10 @@
 import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, BookmarkCheck, ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, ShieldCheck, Sun, Type, Users, X } from "lucide-react";
+import { ChevronDown, Database, Home, Lock, Menu, Moon, Search, Settings, ShieldCheck, Sun, Type, Users, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { savedSearchHref, usePrefs } from "../lib/prefs";
 import { useSaved } from "../lib/saved";
-import { cx, Popover } from "./ui";
+import { cx, Popover, SAVED_KIND, savedKindOf, type SavedKind } from "./ui";
 import { DemoTour } from "./DemoTour";
 
 export const SHOW_ADMIN = import.meta.env.VITE_SHOW_ADMIN === "true";
@@ -101,23 +101,23 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const COMPARE_ALK_ID = "compare-alk-inhibitors";
 
 // Things the user saved with a Save button, resolved to a label and a link.
-function useSavedItems(): { id: string; label: string; to?: string; href?: string }[] {
+function useSavedItems(): { id: string; kind: SavedKind; label: string; to?: string; href?: string }[] {
   const { drugs, trials, index, feed, compare } = useData();
   const { ids } = useSaved();
   return ids.flatMap((id) => {
-    if (id === COMPARE_ALK_ID) return [{ id, label: "Compare alectinib and lorlatinib", to: "/compare?drugs=alectinib,lorlatinib" }];
+    if (id === COMPARE_ALK_ID) return [{ id, kind: "comparison", label: "Compare alectinib and lorlatinib", to: "/compare?drugs=alectinib,lorlatinib" }];
     if (id.startsWith("compare:")) {
       const keys = id.slice(8).split(",");
-      return [{ id, label: `Compare ${keys.map((k) => compare.drugs[k]?.name ?? k).join(" and ")}`, to: `/compare?drugs=${keys.join(",")}` }];
+      return [{ id, kind: "comparison", label: `Compare ${keys.map((k) => compare.drugs[k]?.name ?? k).join(" and ")}`, to: `/compare?drugs=${keys.join(",")}` }];
     }
     const d = drugs[id];
-    if (d) return [{ id, label: d.brand ? `${d.name} (${d.brand})` : d.name, to: d.option ? `/option/${id}` : `/drug/${id}` }];
+    if (d) return [{ id, kind: savedKindOf(index.find((x) => x.drug === id && x.type !== "trial")?.type ?? "treatment"), label: d.brand ? `${d.name} (${d.brand})` : d.name, to: d.option ? `/option/${id}` : `/drug/${id}` }];
     const t = trials[id];
-    if (t) return [{ id, label: t.acronym ?? t.plain_title, to: `/trial/${id}` }];
+    if (t) return [{ id, kind: "trial", label: t.acronym ?? t.plain_title, to: `/trial/${id}` }];
     const doc = index.find((x) => x.id === id);
-    if (doc) return [doc.external ? { id, label: doc.title, href: doc.href } : { id, label: doc.title, to: doc.href }];
+    if (doc) return [{ id, kind: savedKindOf(doc.type), label: doc.title, ...(doc.external ? { href: doc.href } : { to: doc.href }) }];
     const f = feed.items.find((x) => x.id === id);
-    if (f) return [{ id, label: f.title, href: f.url }];
+    if (f) return [{ id, kind: savedKindOf(f.kind), label: f.title, href: f.url }];
     return [];
   });
 }
@@ -181,11 +181,11 @@ function LeftNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <Section title="Saved">
         {prefs.savedSearches.map((s) => (
-          <RemovableRow key={s.id} icon={Bookmark} label={s.label} title="Saved search" to={savedSearchHref(s)} removeLabel={`Remove saved search ${s.label}`} onRemove={() => prefs.removeSavedSearch(s.id)} />
+          <RemovableRow key={s.id} icon={SAVED_KIND.search.icon} label={s.label} title={SAVED_KIND.search.label} to={savedSearchHref(s)} removeLabel={`Remove saved search ${s.label}`} onRemove={() => prefs.removeSavedSearch(s.id)} />
         ))}
         {!prefs.savedSearches.length && !saved.length && <p className="px-4 py-1 text-xs text-slate-500">Nothing saved yet. Use Save on a search or a page to keep it here.</p>}
         {saved.map((s) => (
-          <RemovableRow key={s.id} icon={BookmarkCheck} label={s.label} title="Saved item" to={s.to} href={s.href} removeLabel={`Remove saved item ${s.label}`} onRemove={() => toggle(s.id)} />
+          <RemovableRow key={s.id} icon={SAVED_KIND[s.kind].icon} label={s.label} title={SAVED_KIND[s.kind].label} to={s.to} href={s.href} removeLabel={`Remove saved item ${s.label}`} onRemove={() => toggle(s.id)} />
         ))}
       </Section>
       {prefs.history.length > 0 && (

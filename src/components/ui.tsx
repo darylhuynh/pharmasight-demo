@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleCheck, CircleHelp, Info, TriangleAlert, X } from "lucide-react";
+import { BookOpen, CircleCheck, CircleHelp, FlaskConical, GitCompare, HeartHandshake, Info, Landmark, MessageSquare, Pill, SearchCheck, Target, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { useData } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 
@@ -37,6 +37,32 @@ export const TYPE_INFO: Record<string, { label: string; tone: Tone }> = {
   "supportive-care": { label: "Supportive care", tone: "emerald" },
   "local-treatment": { label: "Local treatment", tone: "brand" },
 };
+
+export type SavedKind = "search" | "treatment" | "supportive-care" | "local-treatment" | "trial" | "publication" | "regulatory" | "community" | "comparison";
+
+// What a saved item is, shown by its icon in the Saved list.
+export const SAVED_KIND: Record<SavedKind, { label: string; icon: LucideIcon }> = {
+  search: { label: "Saved search", icon: SearchCheck },
+  treatment: { label: "Saved treatment", icon: Pill },
+  "supportive-care": { label: "Saved supportive care", icon: HeartHandshake },
+  "local-treatment": { label: "Saved local treatment", icon: Target },
+  trial: { label: "Saved clinical trial", icon: FlaskConical },
+  publication: { label: "Saved publication", icon: BookOpen },
+  regulatory: { label: "Saved FDA update", icon: Landmark },
+  community: { label: "Saved community post", icon: MessageSquare },
+  comparison: { label: "Saved comparison", icon: GitCompare },
+};
+
+const KIND_OF_TYPE: Record<string, SavedKind> = {
+  treatment: "treatment", "fda-approved": "treatment", "supportive-care": "supportive-care", "local-treatment": "local-treatment",
+  trial: "trial", trial_update: "trial", publication: "publication", regulatory: "regulatory", approval: "regulatory",
+  label_update: "regulatory", community: "community",
+};
+
+// A search result type or feed item kind as a saved item kind; unknown types read as publications, the plainest icon.
+export function savedKindOf(type: string): SavedKind {
+  return KIND_OF_TYPE[type] ?? "publication";
+}
 
 export const RELEVANCE_HELP = "How closely this result matches what you searched for. It does not tell you how well a treatment works.";
 
