@@ -40,6 +40,7 @@ const ReviewPage = lazyPage(() => import("./pages/Review").then((m) => ({ defaul
 const DataPage = lazyPage(() => import("./pages/DataConsole").then((m) => ({ default: m.DataPage })));
 const CommunityPage = lazyPage(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
 const PostPage = lazyPage(() => import("./pages/Community").then((m) => ({ default: m.PostPage })));
+const SavedPage = lazyPage(() => import("./pages/Saved").then((m) => ({ default: m.SavedPage })));
 const HowWeCheckPage = lazyPage(() => import("./pages/HowWeCheck").then((m) => ({ default: m.HowWeCheckPage })));
 
 const VAULT: LazyKey[] = ["vault"];
@@ -102,6 +103,7 @@ export function App() {
                 <Route path="/patients/:id/review/:dp" element={<NeedsData keys={VAULT_REVIEWS}><ReviewPage /></NeedsData>} />
                 <Route path="/community" element={<CommunityPage />} />
                 <Route path="/community/:id" element={<PostPage />} />
+                <Route path="/saved" element={<SavedPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/how-we-check" element={<NeedsData keys={CHECKS}><HowWeCheckPage /></NeedsData>} />
                 {SHOW_ADMIN && <Route path="/admin/data" element={<NeedsData keys={ADMIN}><DataPage /></NeedsData>} />}
