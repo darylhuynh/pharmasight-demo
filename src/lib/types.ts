@@ -667,15 +667,7 @@ export interface AppData {
   ingestion: { runs: { run_id: string; started_at: string; finished_at: string; duration_s: number; mode: string; status: string; per_source: Record<string, Record<string, number>>; failures: { id: string; url?: string; error: string }[] }[]; documents: { id: string; source: string; url: string; retrieved_at: string; sha256: string; bytes: number; path: string; content_type: string; original_sha256?: string; approval_date?: string }[] };
   quality: Quality;
   conflicts: { conflicts: Conflict[]; context: { group: string; claims: string[]; cutoffs: string[]; decision: string }[] };
-  classAlk: {
-    id: string;
-    name: string;
-    hierarchy: string[];
-    drugs: string[];
-    comparator_note: string;
-    rows: { label: string; aid: string | null; fmt?: string; cells: Record<string, string | string[]>; note?: string; unit?: string }[];
-    fit_scenario: { title: string; overall: string; subgroup: string; fit: string; sex: string };
-  };
+  compare: CompareData;
   app: {
     // Class and generation of each drug in scope, for checking trial entry rules against the record.
     drug_classes: Record<string, string>;
@@ -756,4 +748,35 @@ export interface Post {
   unsourced?: boolean;
   moderation?: string;
   comments_list?: Comment[];
+}
+
+// Comparisons (STU-05): every treatment with a page and its cell for each row. A cell is a claim id, [claim, arm] or
+// [claim, arm, comparator arm], "trial:<NCT>", "none", "not-reported", plain text (derived from the drug's data, with
+// an optional claim), or an approval date.
+export type CompareCell = string | string[] | { text: string; claim?: string } | { claim: string; date: string; application?: string; product?: string };
+export interface CompareRow {
+  key: string;
+  group: string;
+  label: string;
+  aid?: string;
+  fmt?: string;
+  unit?: string;
+}
+export interface CompareDrug {
+  key: string;
+  name: string;
+  title: string;
+  href: string;
+  areas: string[];
+  conditions: string[];
+  setting?: string;
+  cells: Record<string, CompareCell>;
+  notes?: Record<string, string>;
+  // What differs by the label for one condition (minoxidil's scalp solution: over the counter, no boxed warning).
+  by_condition?: Record<string, { title?: string; cells: Record<string, CompareCell> }>;
+}
+export interface CompareData {
+  rows: CompareRow[];
+  drugs: Record<string, CompareDrug>;
+  pairs: { drugs: string[]; comparator_note?: string; fit_scenario?: { title: string; overall: string; subgroup: string; fit: string; sex: string } }[];
 }

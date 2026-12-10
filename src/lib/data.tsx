@@ -12,7 +12,7 @@ const CORE_FILES = {
   vocabulary: "vocabulary.json",
   feed: "feed.json",
   quality: "quality.json",
-  classAlk: "class-alk.json",
+  compare: "compare.json",
   app: "app.json",
 } as const;
 

@@ -34,7 +34,7 @@ function FirstVisitCard({ onDismiss }: { onDismiss: () => void }) {
   const entries = [
     { to: `/search?q=${encodeURIComponent(TOUR_QUERY)}`, icon: Search, label: "Search the way you'd ask", sub: `“${TOUR_QUERY}”` },
     { to: "/patients/mom", icon: ClipboardList, label: "Review Mom's treatment decisions", sub: "What the evidence said about every option at each decision" },
-    { to: "/compare/alk-inhibitors", icon: Scale, label: "Compare ALK inhibitors", sub: "Results from separate trials, side by side, with sources" },
+    { to: "/compare?drugs=alectinib,lorlatinib", icon: Scale, label: "Compare treatments", sub: "Any two, side by side, with sources: alectinib and lorlatinib to start" },
   ];
   return (
     <section aria-label="Welcome" className="card mx-1 mb-3 p-4">

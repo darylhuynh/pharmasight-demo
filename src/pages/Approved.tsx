@@ -1,7 +1,8 @@
 import { Link, useParams } from "react-router-dom";
-import { ExternalLink, Pill, TriangleAlert } from "lucide-react";
+import { ExternalLink, GitCompare, Pill, TriangleAlert } from "lucide-react";
 import { useData } from "../lib/data";
 import { CitationScope, monthLabel } from "../lib/claims";
+import { compareHref, comparePeer } from "../lib/compare";
 import { Banner, Main, SideCard } from "../components/Shell";
 import { ClaimCard, Cite, References, TemplateText } from "../components/evidence";
 import { Disclaimer, Notice } from "../components/ui";
@@ -14,7 +15,7 @@ const SAFETY = new Set(["Boxed warning", "Most common side effects", "Controlled
 // pointed to in claims_spec.py, and its approval history, each a verified claim. Plain-language summaries come later.
 export function ApprovedPage() {
   const { id } = useParams();
-  const { index, claimList, vocabulary } = useData();
+  const { index, claimList, vocabulary, compare } = useData();
   const doc = index.find((d) => d.id === `approved-${id}`);
   if (!doc || !id) return <NotFound />;
   const mine = claimList.filter((c) => c.drug === id && c.kind !== "eligibility" && c.kind !== "ctgov_eligibility");
@@ -45,7 +46,19 @@ export function ApprovedPage() {
   );
   return (
     <CitationScope>
-      <Banner tone="brand" icon={<Pill className="h-9 w-9" />} title={doc.title} subtitle={doc.subtitle} />
+      <Banner
+        tone="brand"
+        icon={<Pill className="h-9 w-9" />}
+        title={doc.title}
+        subtitle={doc.subtitle}
+        actions={
+          compare.drugs[id] && (
+            <Link to={compareHref(id, comparePeer(compare, id))} className="btn-outline">
+              <GitCompare className="h-4 w-4" /> Compare
+            </Link>
+          )
+        }
+      />
       <Main
         right={
           <>

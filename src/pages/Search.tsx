@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, SlidersHorizontal, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
+import { compareHref, namedFirst } from "../lib/compare";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
@@ -381,9 +382,10 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
 }
 
 function Summary({ results, facets, query, onTab, safety }: { results: Result[]; facets: QueryFacets; query: string; onTab: (t: string) => void; safety: boolean }) {
-  const { drugs, trials, publications, app, classAlk, vocabulary } = useData();
+  const { drugs, trials, publications, app, compare, vocabulary } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
+  const [allTreat, setAllTreat] = useState(false);
   const ok = results.filter((r) => !r.m.excludedReasons.length);
   const count = (types: string[]) => results.filter((r) => types.includes(r.doc.type)).length;
   const seen = new Set<string>();
@@ -395,7 +397,18 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
       treat.push(r);
     }
   }
+  // The treatment count covers every treatment result; the list names each medicine that matches once. What the count
+  // adds is said under the list: medicines ruled out for this search, and medicines listed once for each use.
+  const treatResults = results.filter((r) => TREAT_TYPES.includes(r.doc.type));
+  const ruledOut = new Set(treatResults.filter((r) => r.doc.drug && !seen.has(r.doc.drug)).map((r) => r.doc.drug)).size;
+  const perUse = ok.filter((r) => TREAT_TYPES.includes(r.doc.type) && r.doc.drug && seen.has(r.doc.drug)).length > treat.length;
+  const TREAT_SHOWN = 8;
   const selected = treat.find((r) => r.doc.drug === pick) ?? treat[0];
+  // Compare the medicine shown with the next one this search found.
+  const selKey = selected?.doc.drug;
+  const peer = selKey && compare.drugs[selKey] ? namedFirst(compare, treat.map((r) => r.doc.drug!), query).find((k) => k !== selKey && compare.drugs[k]) : undefined;
+  const compareTo = selKey && peer ? compareHref(selKey, peer, typeof facets.disease === "string" ? facets.disease : undefined) : null;
+  const pairNote = selKey ? compare.pairs.find((p) => p.fit_scenario && p.drugs.includes(selKey)) : undefined;
   const drug = selected ? drugs[selected.doc.drug!] : null;
   const approvedOnly = selected && !drug && selected.doc.type === "fda-approved" ? selected.doc : null;
   // Outside oncology, the care-team questions come from the curated drug results the search returned.
@@ -447,14 +460,31 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
 
       {(drug || approvedOnly) && (
         <div className="mt-4">
-          <SumBlock icon={Pill} title="Treatments" n={count(TREAT_TYPES)} onOpen={() => onTab("treatment")}>
+          <SumBlock icon={Pill} title="Treatments" n={treat.length} onOpen={() => onTab("treatment")}>
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {treat.slice(0, 6).map((r) => (
+              {(allTreat ? treat : treat.slice(0, TREAT_SHOWN)).map((r) => (
                 <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} title={`Relevance to your search: ${r.m.pct}%. ${RELEVANCE_HELP}`} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
                   {drugs[r.doc.drug!]?.name ?? r.doc.title.replace(/\s*\(.*\)$/, "")}
                 </button>
               ))}
+              {treat.length > TREAT_SHOWN && (
+                <button onClick={() => setAllTreat(!allTreat)} aria-expanded={allTreat} className="rounded-full border border-line px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-soft dark:border-slate-700 dark:text-brand-300">
+                  {allTreat ? "Show fewer" : `+${treat.length - TREAT_SHOWN} more`}
+                </button>
+              )}
             </div>
+            {(ruledOut > 0 || perUse) && (
+              <p className="mt-1.5 text-xs text-slate-500">
+                {treatResults.length} treatment results:{" "}
+                {[ruledOut > 0 && `${ruledOut} more ${ruledOut === 1 ? "medicine is" : "medicines are"} not a match for your search`, perUse && "some medicines are listed once for each use"]
+                  .filter(Boolean)
+                  .join("; ")}
+                .{" "}
+                <button onClick={() => onTab("treatment")} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  See all in Treatments
+                </button>
+              </p>
+            )}
             {headlined > 1 && (
               <p className="mt-2 text-xs text-slate-500">These results come from different trials, with different people and lengths of follow-up, so they are not a head-to-head comparison.</p>
             )}
@@ -473,6 +503,11 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                   {otcFor(approvedOnly, facets.disease) ? "Drug Facts" : "FDA label"}: “{statementFor(approvedOnly, facets.disease)}”
                   {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
                 </p>
+                {compareTo && (
+                  <Link to={compareTo} className="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                    Compare with {compare.drugs[peer!].name} →
+                  </Link>
+                )}
               </div>
             )}
             {drug && (
@@ -489,18 +524,18 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                 <Link to={drug.option ? `/option/${drug.id}` : `/drug/${drug.id}?tab=results`} className="text-brand-700 hover:underline dark:text-brand-300">
                   Full trial results →
                 </Link>
-                {(drug.class_id === "alk-inhibitors" || drug.id === "brigatinib") && (
-                  <Link to="/compare/alk-inhibitors" className="text-brand-700 hover:underline dark:text-brand-300">
-                    Compare ALK inhibitors →
+                {compareTo && (
+                  <Link to={compareTo} className="text-brand-700 hover:underline dark:text-brand-300">
+                    Compare with {compare.drugs[peer!].name} →
                   </Link>
                 )}
               </div>
             </div>
             )}
-            {drug && (drug.id === "alectinib" || drug.id === "lorlatinib") && (
+            {drug && pairNote?.fit_scenario && (
               <div className="mt-2 rounded-xl border border-ai-200 bg-ai-50/40 px-3 py-2 text-sm dark:border-ai-700/50 dark:bg-ai-700/10">
-                <span className="font-semibold">{classAlk.fit_scenario.title}</span> <TemplateText t={classAlk.fit_scenario.subgroup} citeOnce />{" "}
-                <Link to="/compare/alk-inhibitors" className="whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                <span className="font-semibold">{pairNote.fit_scenario.title}</span> <TemplateText t={pairNote.fit_scenario.subgroup} citeOnce />{" "}
+                <Link to={compareHref(pairNote.drugs[0], pairNote.drugs[1])} className="whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
                   See the comparison →
                 </Link>
               </div>
@@ -732,6 +767,8 @@ export function SearchPage() {
     if (filters.quality) return { ok: rs, capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
   }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
+  // A comparison question ("lorbrena vs alecensa") offers the first two treatments it found that can be compared.
+  const comparable = namedFirst(data.compare, [...new Set(list.ok.filter((r) => TREAT_TYPES.includes(r.doc.type) && r.doc.drug && data.compare.drugs[r.doc.drug]).map((r) => r.doc.drug!))], q);
   const filtering = Object.values(filters).some(Boolean);
   useEffect(() => setShowCapped(filtering), [filtering]);
   const activeFilters: [keyof Filters, string][] = [
@@ -902,9 +939,9 @@ export function SearchPage() {
           </div>
         )}
         {outcome.relaxed.length > 0 && <p className="mt-2 px-3 text-xs text-sky-700 dark:text-sky-300">Few results matched every detail, so we widened: {outcome.relaxed.join("; ")}.</p>}
-        {base?.intent === "compare" && (!facets.area || facets.area === "oncology") && (!facets.drug || data.classAlk.drugs.includes(facets.drug)) && (
-          <Link to="/compare/alk-inhibitors" className="mx-3 mt-2 block text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300">
-            Compare ALK inhibitors side by side →
+        {base?.intent === "compare" && comparable.length >= 2 && (
+          <Link to={compareHref(comparable[0], comparable[1], typeof facets.disease === "string" ? facets.disease : undefined)} className="mx-3 mt-2 block text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300">
+            Compare {data.compare.drugs[comparable[0]].name} and {data.compare.drugs[comparable[1]].name} side by side →
           </Link>
         )}
         <div className={cx("mt-3 flex flex-wrap items-center gap-1.5 border-t border-line px-3 pt-2.5 dark:border-slate-800", gated && "hidden")}>

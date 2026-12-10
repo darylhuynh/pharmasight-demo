@@ -97,14 +97,19 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export const COMPARE_ALK_ID = "compare-alk-inhibitors";
+// Saved before comparisons took any two treatments.
+const COMPARE_ALK_ID = "compare-alk-inhibitors";
 
 // Things the user saved with a Save button, resolved to a label and a link.
 function useSavedItems(): { id: string; label: string; to?: string; href?: string }[] {
-  const { drugs, trials, index, feed } = useData();
+  const { drugs, trials, index, feed, compare } = useData();
   const { ids } = useSaved();
   return ids.flatMap((id) => {
-    if (id === COMPARE_ALK_ID) return [{ id, label: "Compare ALK inhibitors", to: "/compare/alk-inhibitors" }];
+    if (id === COMPARE_ALK_ID) return [{ id, label: "Compare alectinib and lorlatinib", to: "/compare?drugs=alectinib,lorlatinib" }];
+    if (id.startsWith("compare:")) {
+      const keys = id.slice(8).split(",");
+      return [{ id, label: `Compare ${keys.map((k) => compare.drugs[k]?.name ?? k).join(" and ")}`, to: `/compare?drugs=${keys.join(",")}` }];
+    }
     const d = drugs[id];
     if (d) return [{ id, label: d.brand ? `${d.name} (${d.brand})` : d.name, to: d.option ? `/option/${id}` : `/drug/${id}` }];
     const t = trials[id];

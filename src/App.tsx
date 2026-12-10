@@ -93,7 +93,8 @@ export function App() {
                 <Route path="/option/:id" element={<OptionPage />} />
                 <Route path="/approved/:id" element={<ApprovedPage />} />
                 <Route path="/trial/:id" element={<TrialPage />} />
-                <Route path="/compare/alk-inhibitors" element={<ComparePage />} />
+                <Route path="/compare" element={<ComparePage />} />
+                <Route path="/compare/alk-inhibitors" element={<Navigate to="/compare?drugs=alectinib,lorlatinib" replace />} />
                 <Route path="/patients" element={<NeedsData keys={VAULT}><PatientsPage /></NeedsData>} />
                 <Route path="/patients/new" element={<NeedsData keys={VAULT}><NewPatientPage /></NeedsData>} />
                 <Route path="/patients/:id" element={<NeedsData keys={VAULT_REVIEWS}><PatientPage /></NeedsData>} />

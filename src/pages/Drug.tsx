@@ -7,6 +7,7 @@ import { CitationScope, ciText, dayLabel, fmtValue, monthLabel, pick } from "../
 import { term } from "../lib/vocab";
 import { searchFacets, usePatients } from "../lib/patients";
 import { useSaved } from "../lib/saved";
+import { compareHref, comparePeer } from "../lib/compare";
 import type { Claim, Drug, Trial } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Cite, IconArray, References, TemplateText } from "../components/evidence";
@@ -511,7 +512,7 @@ function DrugReferences({ drug }: { drug: Drug }) {
 export function DrugPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
-  const { drugs, claims, trials } = useData();
+  const { drugs, claims, trials, compare } = useData();
   const prefs = usePrefs();
   const toast = useToast();
   const mom = usePatients().get("mom");
@@ -549,8 +550,8 @@ export function DrugPage() {
         subtitle={`${drug.drug_class} · ${drug.modality}`}
         actions={
           <>
-            {drug.class_id === "alk-inhibitors" && (
-              <Link to="/compare/alk-inhibitors" className="btn-outline">
+            {compare.drugs[drug.id] && (
+              <Link to={compareHref(drug.id, comparePeer(compare, drug.id))} className="btn-outline">
                 <GitCompare className="h-4 w-4" /> Compare
               </Link>
             )}
