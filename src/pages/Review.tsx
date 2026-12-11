@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, ListChecks, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CalendarClock, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Flower2, GitCompare, History, Info, Landmark, MapPin, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { useData, useLoaded } from "../lib/data";
 import { usePrefs, type ViewMode } from "../lib/prefs";
 import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick, trimZeros } from "../lib/claims";
@@ -285,11 +285,10 @@ function ResultsBlock({ o, r, mode, view }: { o: ReviewOption; r: Review; mode: 
   );
 }
 
-function OptionCard({ o, mode, rec, dp }: { o: ReviewOption; mode: "then" | "today"; rec: PatientRecord; dp: string }) {
-  const { claims, app } = useData();
+function OptionCard({ o, mode }: { o: ReviewOption; mode: "then" | "today" }) {
+  const { claims } = useData();
   const prefs = usePrefs();
   const ev = mode === "then" ? o.evidence_then : [...o.evidence_then, ...o.evidence_later];
-  const elig = (o.eligibility ?? []).map((e) => ({ ...e, ...evaluate(e.claim, rec, dp, e, { claims, classes: app.drug_classes }) }));
   return (
     <div className={cx("rounded-xl border p-4", o.chosen ? "border-ai-200 bg-ai-50/30 dark:border-ai-700/50 dark:bg-ai-700/10" : "border-line dark:border-slate-800")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -324,23 +323,6 @@ function OptionCard({ o, mode, rec, dp }: { o: ReviewOption; mode: "then" | "tod
       )}
       {o.availability && <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{o.availability}</p>}
       {o.window && !o.approvals && <p className="mt-2 text-xs text-slate-500">{o.window.text}</p>}
-      {elig.length > 0 && (
-        <ul className="mt-3 space-y-1.5">
-          {elig.map((e) => (
-            <li key={e.claim} className="flex items-start gap-2 text-sm">
-              <EligPill result={e.result} />
-              <span className="min-w-0">
-                <span className="text-slate-500">{e.list === "exclusion" ? "Excluded: " : "Required: "}</span>
-                {e.criterion.length > 140 ? e.criterion.slice(0, 140) + "…" : e.criterion}
-                <Cite id={e.claim} />
-                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {rec.patient.nickname}: {e.why}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
       {ev.length > 0 && (
         <div className="mt-2 text-xs text-slate-500">
           Evidence:{" "}
@@ -431,6 +413,13 @@ function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: Revie
             </span>
           )}
           {fda.detail && <span className="block text-xs text-slate-500">{fda.detail}</span>}
+          {o.window && !o.approvals && (
+            <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+              <Badge tone={o.window.status === "possibly open" ? "emerald" : o.window.status === "not yet open" ? "slate" : "amber"}>{o.window.status}</Badge>
+              <MapPin className="h-3 w-3" /> {o.window.us_sites ? "US sites" : "No US sites"}
+            </span>
+          )}
+          {o.availability && <span className="block text-xs text-emerald-700 dark:text-emerald-300">{o.availability}</span>}
           {changed?.fda && <ChangedNote since={since}>At the time: {then.fda.status}</ChangedNote>}
         </PanelField>
         <PanelField label="Strength of evidence">
@@ -803,6 +792,14 @@ function StandsOutList({ items, onToday }: { items: StandsOut[]; onToday: () => 
   );
 }
 
+const FIT_ORDER: RecordCheckRow["match"][] = ["outside", "matches", "not-recorded", "not-criterion"];
+const FIT_SUMMARY: Record<RecordCheckRow["match"], string> = {
+  outside: "outside the trial population",
+  matches: "match",
+  "not-recorded": "not recorded",
+  "not-criterion": "not an entry rule",
+};
+
 function MatchChip({ row }: { row: RecordCheckRow }) {
   const Icon = row.match === "matches" ? CircleCheck : row.match === "outside" ? CircleX : row.match === "not-recorded" ? CircleHelp : CircleMinus;
   return (
@@ -871,7 +868,7 @@ export function ReviewPage() {
   }, [view]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [picked, setPicked] = useState("");
-  const [showOthers, setShowOthers] = useState(false);
+  const [showFit, setShowFit] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   useEffect(() => {
     const open = (e: Event) => {
@@ -888,6 +885,7 @@ export function ReviewPage() {
     setAlsoOpen(false);
     setDetailsOpen(false);
     setShowMissing(false);
+    setShowFit(false);
     setPicked("");
   }, [id, dp]);
   const rec = get(id);
@@ -898,7 +896,6 @@ export function ReviewPage() {
   if (!rec) return <NotFound />;
   if (!rec.hasReviews || !reviews || !seed || !r) return <Navigate to={`/search?patient=${rec.id}&dp=${dp ?? ""}`} replace />;
   const chosen = r.options.find((o) => o.chosen)!;
-  const others = r.options.filter((o) => !o.chosen);
   const fields = allFields(rec);
   const seedFields = allFields(seed);
   const missing = r.missing_data.filter((m) => {
@@ -1021,11 +1018,22 @@ export function ReviewPage() {
         )}
 
         <h2 className="mt-6 mb-2 text-base font-semibold">What was chosen</h2>
-        <OptionCard o={chosen} mode={mode} rec={rec} dp={r.id} />
+        <OptionCard o={chosen} mode={mode} />
 
         <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
           <h2 className="text-base font-semibold">{name}'s record and who {chosenShort} was studied in</h2>
           <p className="mt-0.5 text-xs text-slate-500">Each row compares one detail from {name}'s record with the FDA-approved use and the main trial's entry rules for {chosenShort}, the option chosen. Change a detail in the record and the row updates.</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+            {FIT_ORDER.filter((k) => checks.some((c) => c.match === k)).map((k) => (
+              <span key={k} className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {checks.filter((c) => c.match === k).length} {FIT_SUMMARY[k]}
+              </span>
+            ))}
+          </div>
+          <button onClick={() => setShowFit(!showFit)} aria-expanded={showFit} className="btn-outline mt-2 !py-1 text-xs">
+            {showFit ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />} {showFit ? "Hide" : "Show"} the {checks.length} details
+          </button>
+          {showFit && (
           <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
             {checks.map((row) => (
               <li key={row.label} className="py-2.5 text-sm">
@@ -1054,6 +1062,7 @@ export function ReviewPage() {
               </li>
             ))}
           </ul>
+          )}
         </section>
 
 
@@ -1094,18 +1103,6 @@ export function ReviewPage() {
             {r.limitation}
           </p>
         </section>
-
-        <h2 className="mt-6 mb-2 text-base font-semibold">Other options at the time</h2>
-        <button onClick={() => setShowOthers(!showOthers)} aria-expanded={showOthers} className="btn-outline !py-1 text-xs">
-          <ListChecks className="h-3.5 w-3.5" /> {showOthers ? "Hide" : "Show"} details for {others.length} other options
-        </button>
-        {showOthers && (
-          <div className="mt-3 space-y-3">
-            {others.map((o) => (
-              <OptionCard key={o.id} o={o} mode={mode} rec={rec} dp={r.id} />
-            ))}
-          </div>
-        )}
 
         {mode === "today" && (
           <>
