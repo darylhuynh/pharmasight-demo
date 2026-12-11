@@ -478,7 +478,7 @@ export interface Treatment {
 
 export interface Vault {
   tenant: { id: string; type: string; owner_display: string; isolation: string; key_ref: string; consent: { recorded_at: string; policy_version: string; statement: string }; virtual_patient_limit: number };
-  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
+  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; date_of_death?: string | null; date_of_death_status?: string; date_of_death_note?: string; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
   core: Record<string, VaultField[]>;
   oncology: { diagnosis: VaultField[]; biomarkers: VaultField[]; metastatic_sites: VaultField[]; treatments: Treatment[]; adverse_events: VaultField[]; care_context: VaultField[] };
   decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet: string; chosen_drug: string; facets: string[]; story?: Review["story"] }[];

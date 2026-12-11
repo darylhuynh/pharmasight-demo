@@ -10,6 +10,7 @@ import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, References } from "../components/evidence";
 import { DecisionSummary, draftFor } from "../components/DecisionSummary";
+import { CourseChart } from "../components/CourseChart";
 import { notRecordedCount, recordChecks } from "../lib/recordChecks";
 import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { NotFound } from "./NotFound";
@@ -580,6 +581,7 @@ export function PatientPage() {
                 <span>In memory. Each review explains what happened and shows what the published evidence said about every option at the time, and how strong it was.</span>
               </div>
             )}
+            <CourseChart rec={rec} reviews={rec.hasReviews ? reviews : undefined} />
             <h2 className="px-3 text-base font-semibold">Decision points</h2>
             {dps.length === 0 && <p className="px-3 text-sm text-slate-500">Add treatments to see decision points.</p>}
             <div>
@@ -800,6 +802,18 @@ export function EditPatientPage() {
                 <option value="deceased">In memory</option>
               </select>
             </label>
+            {draft.patient.status === "deceased" && (
+              <label className="text-xs text-slate-500">
+                Date of death (month)
+                <span className="mt-1 flex gap-2">
+                  <input type="month" value={draft.patient.date_of_death ?? ""} onChange={(e) => setPatient({ date_of_death: e.target.value || null })} className={input} />
+                  <select value={draft.patient.date_of_death_status ?? "approximate"} onChange={(e) => setPatient({ date_of_death_status: e.target.value })} className={input} aria-label="How sure is this date">
+                    <option value="approximate">Approximate</option>
+                    <option value="exact">Exact</option>
+                  </select>
+                </span>
+              </label>
+            )}
           </div>
         </Section>
 

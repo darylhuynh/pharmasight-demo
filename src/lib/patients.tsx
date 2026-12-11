@@ -150,7 +150,14 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
     if (patients === null) setPatients(seeds);
     else {
       const add = seeds.filter((s) => !seen.includes(s.id) && !patients.some((p) => p.id === s.id));
-      if (add.length) setPatients([...patients, ...add]);
+      // A seed field added after this browser saved its copy fills in once, never over a value the user entered.
+      const filled = patients.map((p) => {
+        const s = seeds.find((x) => x.id === p.id);
+        return s?.patient.date_of_death && p.patient.date_of_death === undefined && p.patient.status === s.patient.status
+          ? { ...p, patient: { ...p.patient, date_of_death: s.patient.date_of_death, date_of_death_status: s.patient.date_of_death_status, date_of_death_note: s.patient.date_of_death_note } }
+          : p;
+      });
+      if (add.length || filled.some((p, i) => p !== patients[i])) setPatients([...filled, ...add]);
     }
     try {
       localStorage.setItem(SEEDED_KEY, JSON.stringify(Array.from(new Set([...seen, ...seeds.map((s) => s.id)]))));
