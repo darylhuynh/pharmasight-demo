@@ -3,7 +3,7 @@ import { monthLabel, pick, trimZeros } from "../lib/claims";
 import { valueOf, type PatientRecord } from "../lib/patients";
 import type { Review, ReviewResult } from "../lib/types";
 import { Cite } from "./evidence";
-import { Badge, cx } from "./ui";
+import { cx } from "./ui";
 
 // Months since year 0 for a "YYYY-MM" record date.
 const ym = (s: string) => {
@@ -22,6 +22,9 @@ export function duration(months: number): string {
   const part = (n: number, w: string) => (n ? `${n} ${w}${n > 1 ? "s" : ""}` : "");
   return [part(y, "year"), part(m, "month")].filter(Boolean).join(" ");
 }
+// A trial median in words: years and months once it passes a year ("about 2 years 2 months"), as decimals below.
+const medianWords = (m: Median) => (m.months >= 12 ? `about ${duration(Math.round(m.months))}` : `${m.value} months`);
+const medianShort = (m: Median) => (m.months >= 12 ? short(Math.round(m.months)) : `${m.value} mo`);
 const short = (months: number) => (months < 1 ? "<1 mo" : months < 12 ? `${months} mo` : `${Math.floor(months / 12)} yr${months % 12 ? ` ${months % 12} mo` : ""}`);
 
 interface Median {
@@ -29,7 +32,7 @@ interface Median {
   value: string;
   claim: string;
   trial: string;
-  different: string | null;
+  different: string[] | null;
   later: string | null;
 }
 
@@ -48,7 +51,7 @@ function medianFor(r: Review | undefined, goal: "control" | "survival", claims: 
     value: trimZeros(value),
     claim: best.claim,
     trial: best.trial ?? "its main trial",
-    different: best.flags?.different ?? null,
+    different: best.flags?.different ? (best.flags.reasons?.length ? best.flags.reasons : ["see the review"]) : null,
     later: best.available_then === false && best.available_from ? monthLabel(best.available_from) : null,
   };
 }
@@ -103,7 +106,7 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
         {first.ongoing ? " so far" : first.t.stop_reason ? ` until ${first.t.stop_reason.charAt(0).toLowerCase()}${first.t.stop_reason.slice(1).split(";")[0].replace(/\.$/, "")}` : ""}
         {first.pfs && (
           <>
-            ; in {first.pfs.trial}, half of people lived at least {first.pfs.value} months without the cancer growing
+            ; in {first.pfs.trial}, half of people went {medianWords(first.pfs)} or longer without the cancer growing
             <Cite id={first.pfs.claim} />
           </>
         )}
@@ -113,40 +116,50 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
       <div className="mt-4 space-y-3">
         {baseline && (
           <>
-            <ChartRow label="Without treatment" sub={`median ${baseline.medianLow}–${baseline.medianHigh} mo`}>
-              <div className="absolute inset-y-0.5 left-0 rounded-l-full bg-slate-300 dark:bg-slate-600" style={{ width: pct(baseline.medianLow) }} />
-              <div className="absolute inset-y-0.5 rounded-r-full bg-[repeating-linear-gradient(135deg,var(--color-slate-300)_0_3px,transparent_3px_6px)] dark:bg-[repeating-linear-gradient(135deg,var(--color-slate-600)_0_3px,transparent_3px_6px)]" style={{ left: pct(baseline.medianLow), width: pct(baseline.medianHigh - baseline.medianLow) }} />
-            </ChartRow>
+            <ChartRow
+              label="Without treatment"
+              sub={`median ${baseline.medianLow}–${baseline.medianHigh} mo`}
+              bar={
+                <>
+                  <div className="absolute inset-y-0 left-0 rounded-l-full bg-slate-300 dark:bg-slate-600" style={{ width: pct(baseline.medianLow) }} />
+                  <div className="absolute inset-y-0 rounded-r-full bg-[repeating-linear-gradient(135deg,var(--color-slate-300)_0_3px,transparent_3px_6px)] dark:bg-[repeating-linear-gradient(135deg,var(--color-slate-600)_0_3px,transparent_3px_6px)]" style={{ left: pct(baseline.medianLow), width: pct(baseline.medianHigh - baseline.medianLow) }} />
+                </>
+              }
+            />
             <p className="mt-0.5 pl-[7.5rem] text-[11px] leading-snug text-slate-500 sm:pl-[9rem]">
-              Untreated advanced NSCLC, not ALK-specific: half of people lived {baseline.medianLow} to {baseline.medianHigh} months; {baseline.fiveYear} alive at five years.{" "}
-              <Badge tone="amber" className="!py-0">Not verified</Badge> <span className="text-slate-400">Placeholder until a source is collected (GAP-73).</span>
+              Untreated advanced NSCLC, not ALK-specific: half of people lived {baseline.medianLow} to {baseline.medianHigh} months; {baseline.fiveYear} alive at five years.
             </p>
           </>
         )}
-        <ChartRow label="From diagnosis" sub={died || !deceased ? short(total) + (deceased ? "" : ", ongoing") : `at least ${short(total)}`}>
-          <div className={cx("absolute inset-y-0 left-0 rounded-full bg-slate-700 dark:bg-slate-300", !deceased && "bg-gradient-to-r from-slate-700 to-slate-400")} style={{ width: pct(total) }} />
-          {os && <Marker at={pct(rows[0].s + os.months)} />}
-        </ChartRow>
+        <ChartRow
+          label="Diagnosis with treatment"
+          sub={died || !deceased ? short(total) + (deceased ? "" : ", ongoing") : `at least ${short(total)}`}
+          title={`${monthLabel(dx)} to ${died ? monthLabel(died) : deceased ? "the last date in the record" : "today"}`}
+          bar={<div className={cx("absolute inset-y-0 left-0 rounded-full bg-slate-700 dark:bg-slate-300", !deceased && "bg-gradient-to-r from-slate-700 to-slate-400")} style={{ width: pct(total) }} />}
+          median={os && <MedianLine from="0%" to={pct(rows[0].s + os.months)} left={pct(rows[0].s)} />}
+        />
         {os && (
           <MedianNote at={pct(rows[0].s + os.months)}>
-            Median survival in {os.trial}: {os.value} mo
+            <span title={`${os.value} months`}>Median survival in {os.trial}: {medianShort(os)}</span>
             <Cite id={os.claim} />
             {os.later && <span className="text-slate-400"> · published {os.later}, after {lines[0].display.split(" (")[0].toLowerCase()} was started</span>}
-            {os.different && <Badge tone="amber" className="ml-1 !py-0">Different patients</Badge>}
+            {os.different && <Different reasons={os.different} />}
           </MedianNote>
         )}
         {rows.map((r) => (
           <div key={r.i}>
-            <ChartRow label={r.t.display.split(" (")[0]} sub={`${short(r.len)}${r.ongoing ? ", ongoing" : ""}`}>
-              {r.pfs && <div className="absolute inset-y-0 rounded-full border border-dashed border-slate-400 dark:border-slate-500" style={{ left: pct(r.s), width: pct(r.pfs.months) }} />}
-              <div className={cx("absolute inset-y-0.5 rounded-full", LINE_TONES[r.i % LINE_TONES.length], r.ongoing && "opacity-80")} style={{ left: pct(r.s), width: `max(${pct(r.len)}, 4px)` }} />
-              {r.pfs && <Marker at={pct(r.s + r.pfs.months)} />}
-            </ChartRow>
+            <ChartRow
+              label={r.t.display.split(" (")[0]}
+              sub={`${short(r.len)}${r.ongoing ? ", ongoing" : ""}`}
+              title={`${monthLabel(r.t.start!)} to ${r.t.stop ? monthLabel(r.t.stop) : r.ongoing ? "today" : "the end of the record"}`}
+              bar={<div className={cx("absolute inset-y-0 rounded-full", LINE_TONES[r.i % LINE_TONES.length], r.ongoing && "opacity-80")} style={{ left: pct(r.s), width: `max(${pct(r.len)}, 4px)` }} />}
+              median={r.pfs && <MedianLine left={pct(r.s)} to={pct(r.s + r.pfs.months)} />}
+            />
             {r.pfs ? (
               <MedianNote at={pct(r.s + r.pfs.months)}>
-                Median before the cancer grew in {r.pfs.trial}: {r.pfs.value} mo
+                <span title={`${r.pfs.value} months`}>Median before the cancer grew in {r.pfs.trial}: {medianShort(r.pfs)}</span>
                 <Cite id={r.pfs.claim} />
-                {r.pfs.different && <Badge tone="amber" className="ml-1 !py-0">Different patients</Badge>}
+                {r.pfs.different && <Different reasons={r.pfs.different} />}
               </MedianNote>
             ) : (
               <p className="mt-0.5 pl-[7.5rem] text-[11px] text-slate-400 sm:pl-[9rem]">No trial median for this use in the review.</p>
@@ -175,8 +188,8 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-5 rounded-full border border-dashed border-slate-400" />
-          <span className="h-2.5 w-px bg-slate-500" /> Trial median: half of people reached it
+          <span className="w-5 border-t-2 border-dashed border-slate-400" />
+          <span className="h-2.5 w-0.5 rounded bg-slate-500" /> Trial median: half of people reached it
         </span>
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
@@ -186,20 +199,35 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
   );
 }
 
-function ChartRow({ label, sub, children }: { label: string; sub: string; children: React.ReactNode }) {
+function ChartRow({ label, sub, title, bar, median }: { label: string; sub: string; title?: string; bar: React.ReactNode; median?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-start gap-2">
       <div className="w-28 shrink-0 sm:w-[8.5rem]">
-        <div className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">{label}</div>
+        <div className="line-clamp-2 text-xs font-medium leading-tight text-slate-800 dark:text-slate-200">{label}</div>
         <div className="text-[11px] tabular-nums text-slate-500">{sub}</div>
       </div>
-      <div className="relative h-4 flex-1 rounded-full bg-slate-100 dark:bg-slate-800">{children}</div>
+      <div className="mt-0.5 flex-1">
+        <div className="relative h-3 rounded-full bg-slate-100 dark:bg-slate-800" title={title}>
+          {bar}
+        </div>
+        <div className="relative mt-1 h-2">{median}</div>
+      </div>
     </div>
   );
 }
 
-function Marker({ at }: { at: string }) {
-  return <div className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded bg-slate-500 dark:bg-slate-300" style={{ left: at }} />;
+// The trial median on its own lane under the bar: a dashed line from where the treatment started to the median.
+function MedianLine({ left, to }: { left: string; to: string; from?: string }) {
+  return (
+    <>
+      <div className="absolute top-1/2 -translate-y-1/2 border-t-2 border-dashed border-slate-400 dark:border-slate-500" style={{ left, width: `calc(${to} - ${left})` }} />
+      <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded bg-slate-500 dark:bg-slate-300" style={{ left: to }} />
+    </>
+  );
+}
+
+function Different({ reasons }: { reasons: string[] }) {
+  return <span className="ml-1 rounded bg-amber-50 px-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Different patients: {reasons.join(", ")}</span>;
 }
 
 // The note under a row, aligned toward its marker but kept inside the chart.
