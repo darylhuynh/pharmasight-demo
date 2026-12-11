@@ -382,7 +382,7 @@ function panelChanges(then: EvidencePanel, now: EvidencePanel) {
   };
 }
 
-function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: ReviewOption; r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; open: boolean; onToggle: () => void }) {
+function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: ReviewOption; r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; open: boolean; onToggle?: () => void }) {
   const then = o.panel;
   const panel = mode === "today" ? o.panel_today : o.panel;
   const changed = mode === "today" ? panelChanges(then, o.panel_today) : null;
@@ -395,9 +395,11 @@ function EvidencePanelCard({ o, r, rec, mode, view, open, onToggle }: { o: Revie
     <li id={`card-${o.id}`} className={cx("scroll-mt-20 rounded-xl border px-4 py-2", o.chosen ? "border-ai-200 dark:border-ai-700/50" : "border-line dark:border-slate-800")}>
       <div className={cx("flex flex-wrap items-baseline justify-between gap-2 py-1.5", open && "border-b border-line dark:border-slate-800")}>
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-          <button onClick={onToggle} aria-expanded={open} className="mr-1 inline-flex align-middle text-slate-400 hover:text-slate-700" aria-label={open ? `Collapse ${o.name}` : `Expand ${o.name}`}>
-            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-          </button>
+          {onToggle && (
+            <button onClick={onToggle} aria-expanded={open} className="mr-1 inline-flex align-middle text-slate-400 hover:text-slate-700" aria-label={open ? `Collapse ${o.name}` : `Expand ${o.name}`}>
+              {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            </button>
+          )}
           {o.page ? <Link to={o.page} className="hover:underline">{o.name}</Link> : o.name}
           {o.chosen && <span className="font-normal text-slate-500"> (chosen)</span>}
         </h3>
@@ -537,6 +539,70 @@ const FDA_SHORT: Record<string, string> = {
 const shortLevel = (level: string) => level.replace(/ trial$| study$/, "").replace("(dose-comparison) ", "");
 
 // Approved options with no results for this line sit together after the others, behind one collapsed line.
+// The full evidence panel for one option at a time, picked by name within its group; long lists read poorly on a phone.
+function OptionDetails({ r, rec, mode, view, open, onOpen, picked, onPick }: { r: Review; rec: PatientRecord; mode: Mode; view: ViewMode; open: boolean; onOpen: () => void; picked: string; onPick: (id: string) => void }) {
+  const also = new Set(r.also_approved?.options ?? []);
+  const o = r.options.find((x) => x.id === picked) ?? r.options.find((x) => x.chosen)!;
+  const chip = (x: ReviewOption) => (
+    <button
+      key={x.id}
+      onClick={() => onPick(x.id)}
+      aria-pressed={x.id === o.id}
+      className={cx("rounded-full px-2.5 py-1 text-left text-xs font-semibold", x.id === o.id ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}
+    >
+      {x.name.split(" (")[0]}
+      {x.chosen && " (chosen)"}
+    </button>
+  );
+  return (
+    <section id="option-details" className="mt-6 scroll-mt-20">
+      <h2 className="text-base font-semibold">Each option's evidence panel</h2>
+      <p className="mt-0.5 text-xs text-slate-500">FDA status, strength of evidence, what it showed for each goal, and how {rec.patient.nickname}'s record fits the trials, for one option at a time.</p>
+      <button onClick={onOpen} aria-expanded={open} className="btn-outline mt-2 !py-1 text-xs">
+        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />} {open ? "Hide" : "Show"} the panel for {r.options.length} options
+      </button>
+      {open && (
+        <div className="mt-3">
+          <p className="text-xs text-slate-600 dark:text-slate-400">{r.groups_note}</p>
+          {r.groups.map((g) => {
+            const main = g.options.filter((id) => !also.has(id));
+            const extra = g.options.filter((id) => also.has(id));
+            const find = (id: string) => r.options.find((x) => x.id === id)!;
+            return (
+              <div key={g.id} id={`group-${g.id}`} className="mt-3 scroll-mt-20" role="group" aria-label={g.label}>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{g.label}</h3>
+                <p className="mt-0.5 text-xs text-slate-500">{g.sort}</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">{main.map((id) => chip(find(id)))}</div>
+                {extra.length > 0 && (
+                  <>
+                    <p className="mt-2 text-xs text-slate-500">{r.also_approved!.text}</p>
+                    <div className="mt-1 flex flex-wrap gap-1.5">{extra.map((id) => chip(find(id)))}</div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+          <ol className="mt-3">
+            <EvidencePanelCard o={o} r={r} rec={rec} mode={mode} view={view} open />
+          </ol>
+          {r.excluded.length > 0 && (
+            <div className="mt-3 rounded-lg border border-line p-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+              <div className="font-semibold text-slate-700 dark:text-slate-300">FDA-approved drugs not listed above</div>
+              <ul className="mt-1 space-y-0.5">
+                {r.excluded.map((x) => (
+                  <li key={x.drug}>
+                    {x.name}: {x.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const ALSO = "__also__";
 function groupRows(r: Review, ids: string[], open: boolean): (ReviewOption | typeof ALSO)[] {
   const also = new Set(r.also_approved?.options ?? []);
@@ -800,11 +866,16 @@ export function ReviewPage() {
   useEffect(() => {
     if (view === "today" || view === "then") setMode(view);
   }, [view]);
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [picked, setPicked] = useState("");
   const [showOthers, setShowOthers] = useState(false);
   const [goal, setGoal] = useState("panel");
   const [alsoOpen, setAlsoOpen] = useState(false);
-  useEffect(() => setAlsoOpen(false), [id, dp]);
+  useEffect(() => {
+    setAlsoOpen(false);
+    setDetailsOpen(false);
+    setPicked("");
+  }, [id, dp]);
   const rec = get(id);
   const reviews = rec ? allReviews[rec.id] : undefined;
   const seed = rec ? seeds.find((s) => s.id === rec.id) : undefined;
@@ -826,11 +897,10 @@ export function ReviewPage() {
   const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
   const draft = txIndex >= 0 ? draftFor(rec, txIndex, seed.oncology.treatments, r.story_source === "record" ? r.story : undefined) : { story: r.story, cited: true };
   const name = rec.patient.nickname;
-  const isOpen = (o: ReviewOption) => opened[o.id] ?? !!o.chosen;
-  const toggle = (o: ReviewOption) => setOpened((m) => ({ ...m, [o.id]: !isOpen(o) }));
   const openCard = (oid: string) => {
-    setOpened((m) => ({ ...m, [oid]: true }));
-    setTimeout(() => document.getElementById(`card-${oid}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    setDetailsOpen(true);
+    setPicked(oid);
+    setTimeout(() => document.getElementById("option-details")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
   const showToday = () => {
     setMode("today");
@@ -916,7 +986,7 @@ export function ReviewPage() {
           <div className="mt-2">
             <StandsOutList items={r.stands_out} onToday={showToday} />
           </div>
-          <p className="mt-3 text-xs text-slate-500">Sorted by FDA status, then strength of evidence, then latest data, not by which is best or by result size. Options are in two groups, drug treatments and care that isn't a drug treatment. Select an option to open its details.</p>
+          <p className="mt-3 text-xs text-slate-500">Sorted by FDA status, then strength of evidence, then latest data, not by which is best or by result size. Options are in two groups, drug treatments and care that isn't a drug treatment. Select an option to open its full evidence panel below.</p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Show">
               <span className="mr-1 text-xs text-slate-500">Show:</span>
@@ -943,79 +1013,11 @@ export function ReviewPage() {
               Each option's results come from its own studies, with different patients and methods. <Aid id="not-comparable" />
             </Notice>
           </div>
-          <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">{r.groups_note}</p>
-          {r.groups.map((g) => (
-            <div key={g.id} id={`group-${g.id}`} className="mt-3 scroll-mt-20">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{g.label}</h3>
-              <p className="mt-0.5 text-xs text-slate-500">{g.sort}</p>
-              <ol className="mt-2 space-y-2">
-                {groupRows(r, g.options, alsoOpen).map((o) =>
-                  o === ALSO ? (
-                    <li key={ALSO} className="rounded-xl border border-dashed border-line px-4 py-2 dark:border-slate-700">
-                      <button onClick={() => setAlsoOpen(!alsoOpen)} aria-expanded={alsoOpen} className="flex items-start gap-1 text-left text-sm text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white">
-                        {alsoOpen ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
-                        {r.also_approved!.text}
-                      </button>
-                    </li>
-                  ) : (
-                    <EvidencePanelCard key={o.id} o={o} r={r} rec={rec} mode={mode} view={prefs.view} open={isOpen(o)} onToggle={() => toggle(o)} />
-                  ),
-                )}
-              </ol>
-            </div>
-          ))}
-          {r.excluded.length > 0 && (
-            <div className="mt-3 rounded-lg border border-line p-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
-              <div className="font-semibold text-slate-700 dark:text-slate-300">FDA-approved drugs not listed above</div>
-              <ul className="mt-1 space-y-0.5">
-                {r.excluded.map((x) => (
-                  <li key={x.drug}>
-                    {x.name}: {x.reason}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
           <p className="mt-3 flex items-start gap-2 rounded-lg bg-soft p-3 text-sm text-slate-700 dark:bg-slate-900 dark:text-slate-300">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
             {r.limitation}
           </p>
         </section>
-
-        <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
-          <h2 className="text-base font-semibold">{name}'s record and the trial populations</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Each row compares one detail from {name}'s record with who the cited trials enrolled. Change a detail in the record and the row updates.</p>
-          <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
-            {checks.map((row) => (
-              <li key={row.label} className="py-2.5 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-white">{row.label}</span>
-                  <MatchChip row={row} />
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {row.input.kind === "record" ? (
-                    <>
-                      {name}'s record: {row.input.name} ={" "}
-                      <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "Not recorded"}</span>
-                      {row.input.value && ` (${row.input.status})`} ·{" "}
-                      <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                        {row.input.value ? "Change" : "Add"}
-                      </Link>
-                    </>
-                  ) : (
-                    <>Checked against the trial's entry rules using {name}'s record.</>
-                  )}
-                </p>
-                <p className="mt-1 text-slate-700 dark:text-slate-300">
-                  <span className="text-slate-500">What the evidence says: </span>
-                  <TemplateText t={row.evidence} citeOnce />
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        {txIndex >= 0 && <FamilyNotes rec={rec} index={txIndex} />}
 
         <h2 id="evidence-at-the-time" className="mt-6 scroll-mt-20 text-base font-semibold">{mode === "then" ? "The evidence at the time" : "The evidence, with what is known today"}</h2>
         <p className="mt-0.5 text-xs text-slate-500">{mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : `Later results are marked “later”, and values that changed are marked “Changed since ${r.evidence_date_label}”.`}</p>
@@ -1073,6 +1075,39 @@ export function ReviewPage() {
           </>
         )}
 
+        <section className="mt-6 rounded-xl border border-line p-4 dark:border-slate-800">
+          <h2 className="text-base font-semibold">{name}'s record and the trial populations</h2>
+          <p className="mt-0.5 text-xs text-slate-500">Each row compares one detail from {name}'s record with who the cited trials enrolled. Change a detail in the record and the row updates.</p>
+          <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
+            {checks.map((row) => (
+              <li key={row.label} className="py-2.5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-white">{row.label}</span>
+                  <MatchChip row={row} />
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {row.input.kind === "record" ? (
+                    <>
+                      {name}'s record: {row.input.name} ={" "}
+                      <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "Not recorded"}</span>
+                      {row.input.value && ` (${row.input.status})`} ·{" "}
+                      <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                        {row.input.value ? "Change" : "Add"}
+                      </Link>
+                    </>
+                  ) : (
+                    <>Checked against the trial's entry rules using {name}'s record.</>
+                  )}
+                </p>
+                <p className="mt-1 text-slate-700 dark:text-slate-300">
+                  <span className="text-slate-500">What the evidence says: </span>
+                  <TemplateText t={row.evidence} citeOnce />
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <h2 className="mt-6 mb-2 flex items-center gap-2 text-base font-semibold">
           <TriangleAlert className="h-4 w-4 text-amber-500" /> Missing details that would change this review
         </h2>
@@ -1101,6 +1136,10 @@ export function ReviewPage() {
         <Link to={`/patients/${rec.id}/edit`} className="btn-outline mt-3">
           Add these details
         </Link>
+
+        <OptionDetails r={r} rec={rec} mode={mode} view={prefs.view} open={detailsOpen} onOpen={() => setDetailsOpen(!detailsOpen)} picked={picked} onPick={setPicked} />
+
+        {txIndex >= 0 && <FamilyNotes rec={rec} index={txIndex} />}
 
         <h2 className="mt-6 mb-2 text-base font-semibold">Questions for your care team</h2>
         {r.questions.length ? (

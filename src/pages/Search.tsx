@@ -502,8 +502,8 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                   {approvedOnly.claims?.[0] && <Cite id={approvedOnly.claims[0]} />}
                 </p>
                 {compareTo && (
-                  <Link to={compareTo} className="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                    Compare with {compare.drugs[peer!].name} →
+                  <Link to={compareTo} title={`Opens a comparison table with ${compare.drugs[peer!].name}; pick any treatment there`} className="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                    Compare →
                   </Link>
                 )}
               </div>
@@ -523,8 +523,8 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                   Full trial results →
                 </Link>
                 {compareTo && (
-                  <Link to={compareTo} className="text-brand-700 hover:underline dark:text-brand-300">
-                    Compare with {compare.drugs[peer!].name} →
+                  <Link to={compareTo} title={`Opens a comparison table with ${compare.drugs[peer!].name}; pick any treatment there`} className="text-brand-700 hover:underline dark:text-brand-300">
+                    Compare →
                   </Link>
                 )}
               </div>
