@@ -243,7 +243,7 @@ function ResultsNote({ o }: { o: ReviewOption }) {
           {o.results_missing.map((m, i) => (
             <Fragment key={m}>
               {i > 0 && ", "}
-              <a href={`#missing-${slug(m)}`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">{m}</a>
+              <a href={`#missing-${slug(m)}`} onClick={(e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent(OPEN_MISSING, { detail: `missing-${slug(m)}` })); }} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">{m}</a>
             </Fragment>
           ))}
         </span>
@@ -251,6 +251,9 @@ function ResultsNote({ o }: { o: ReviewOption }) {
     </span>
   );
 }
+
+// Asks the review page to open its collapsed missing-details section and scroll to one detail.
+const OPEN_MISSING = "pharmasight:open-missing";
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -869,11 +872,22 @@ export function ReviewPage() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [picked, setPicked] = useState("");
   const [showOthers, setShowOthers] = useState(false);
+  const [showMissing, setShowMissing] = useState(false);
+  useEffect(() => {
+    const open = (e: Event) => {
+      setShowMissing(true);
+      const target = (e as CustomEvent<string>).detail;
+      setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    };
+    window.addEventListener(OPEN_MISSING, open);
+    return () => window.removeEventListener(OPEN_MISSING, open);
+  }, []);
   const [goal, setGoal] = useState("panel");
   const [alsoOpen, setAlsoOpen] = useState(false);
   useEffect(() => {
     setAlsoOpen(false);
     setDetailsOpen(false);
+    setShowMissing(false);
     setPicked("");
   }, [id, dp]);
   const rec = get(id);
@@ -897,6 +911,7 @@ export function ReviewPage() {
   const txIndex = rec.oncology.treatments.findIndex((t) => t.decision_point === r.id);
   const draft = txIndex >= 0 ? draftFor(rec, txIndex, seed.oncology.treatments, r.story_source === "record" ? r.story : undefined) : { story: r.story, cited: true };
   const name = rec.patient.nickname;
+  const chosenShort = chosen.name.charAt(0).toLowerCase() + chosen.name.split(" (")[0].slice(1);
   const openCard = (oid: string) => {
     setDetailsOpen(true);
     setPicked(oid);
@@ -981,7 +996,68 @@ export function ReviewPage() {
           {txIndex >= 0 ? <DecisionSummary rec={rec} index={txIndex} draft={draft.story} cited={draft.cited} /> : <p className="text-sm text-slate-500">This treatment is no longer in {name}'s record.</p>}
         </section>
 
+        <h2 id="evidence-at-the-time" className="mt-6 scroll-mt-20 text-base font-semibold">{mode === "then" ? "The evidence at the time" : "The evidence, with what is known today"}</h2>
+        <p className="mt-0.5 text-xs text-slate-500">{mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : `Later results are marked “later”, and values that changed are marked “Changed since ${r.evidence_date_label}”.`}</p>
+
         <section className="mt-4">
+          <p className="text-base font-semibold leading-snug text-slate-900 dark:text-white">{r.question}</p>
+          <ul className="mt-2 space-y-2 text-sm leading-relaxed">
+            {r.bullets.map((b, i) => (
+              <li key={i} className="flex gap-2">
+                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ai-500" />
+                <span>
+                  <TemplateText t={b} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {rec.patient.status === "deceased" && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
+            <Flower2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>{r.framing}</p>
+          </div>
+        )}
+
+        <h2 className="mt-6 mb-2 text-base font-semibold">What was chosen</h2>
+        <OptionCard o={chosen} mode={mode} rec={rec} dp={r.id} />
+
+        <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
+          <h2 className="text-base font-semibold">{name}'s record and who {chosenShort} was studied in</h2>
+          <p className="mt-0.5 text-xs text-slate-500">Each row compares one detail from {name}'s record with the FDA-approved use and the main trial's entry rules for {chosenShort}, the option chosen. Change a detail in the record and the row updates.</p>
+          <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
+            {checks.map((row) => (
+              <li key={row.label} className="py-2.5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-white">{row.label}</span>
+                  <MatchChip row={row} />
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {row.input.kind === "record" ? (
+                    <>
+                      {name}'s record: {row.input.name} ={" "}
+                      <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "Not recorded"}</span>
+                      {row.input.value && ` (${row.input.status})`} ·{" "}
+                      <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                        {row.input.value ? "Change" : "Add"}
+                      </Link>
+                    </>
+                  ) : (
+                    <>Checked against the trial's entry rules using {name}'s record.</>
+                  )}
+                </p>
+                <p className="mt-1 text-slate-700 dark:text-slate-300">
+                  <span className="text-slate-500">What the evidence says: </span>
+                  <TemplateText t={row.evidence} citeOnce />
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+
+        <section className="mt-6">
           <h2 className="text-base font-semibold">{mode === "then" ? `Where each option stood in ${r.evidence_date_label}` : `What is known about each option in ${r.today_label}`}</h2>
           <div className="mt-2">
             <StandsOutList items={r.stands_out} onToday={showToday} />
@@ -1019,33 +1095,6 @@ export function ReviewPage() {
           </p>
         </section>
 
-        <h2 id="evidence-at-the-time" className="mt-6 scroll-mt-20 text-base font-semibold">{mode === "then" ? "The evidence at the time" : "The evidence, with what is known today"}</h2>
-        <p className="mt-0.5 text-xs text-slate-500">{mode === "then" ? `Only evidence public by ${r.evidence_date_label} is counted.` : `Later results are marked “later”, and values that changed are marked “Changed since ${r.evidence_date_label}”.`}</p>
-
-        <section className="mt-4">
-          <p className="text-base font-semibold leading-snug text-slate-900 dark:text-white">{r.question}</p>
-          <ul className="mt-2 space-y-2 text-sm leading-relaxed">
-            {r.bullets.map((b, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ai-500" />
-                <span>
-                  <TemplateText t={b} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        {rec.patient.status === "deceased" && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
-            <Flower2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>{r.framing}</p>
-          </div>
-        )}
-
-        <h2 className="mt-6 mb-2 text-base font-semibold">What was chosen</h2>
-        <OptionCard o={chosen} mode={mode} rec={rec} dp={r.id} />
-
         <h2 className="mt-6 mb-2 text-base font-semibold">Other options at the time</h2>
         <button onClick={() => setShowOthers(!showOthers)} aria-expanded={showOthers} className="btn-outline !py-1 text-xs">
           <ListChecks className="h-3.5 w-3.5" /> {showOthers ? "Hide" : "Show"} details for {others.length} other options
@@ -1075,38 +1124,7 @@ export function ReviewPage() {
           </>
         )}
 
-        <section className="mt-6 rounded-xl border border-line p-4 dark:border-slate-800">
-          <h2 className="text-base font-semibold">{name}'s record and the trial populations</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Each row compares one detail from {name}'s record with who the cited trials enrolled. Change a detail in the record and the row updates.</p>
-          <ul className="mt-3 divide-y divide-line dark:divide-slate-800">
-            {checks.map((row) => (
-              <li key={row.label} className="py-2.5 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-white">{row.label}</span>
-                  <MatchChip row={row} />
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {row.input.kind === "record" ? (
-                    <>
-                      {name}'s record: {row.input.name} ={" "}
-                      <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "Not recorded"}</span>
-                      {row.input.value && ` (${row.input.status})`} ·{" "}
-                      <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                        {row.input.value ? "Change" : "Add"}
-                      </Link>
-                    </>
-                  ) : (
-                    <>Checked against the trial's entry rules using {name}'s record.</>
-                  )}
-                </p>
-                <p className="mt-1 text-slate-700 dark:text-slate-300">
-                  <span className="text-slate-500">What the evidence says: </span>
-                  <TemplateText t={row.evidence} citeOnce />
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <OptionDetails r={r} rec={rec} mode={mode} view={prefs.view} open={detailsOpen} onOpen={() => setDetailsOpen(!detailsOpen)} picked={picked} onPick={setPicked} />
 
         <h2 className="mt-6 mb-2 flex items-center gap-2 text-base font-semibold">
           <TriangleAlert className="h-4 w-4 text-amber-500" /> Missing details that would change this review
@@ -1119,25 +1137,32 @@ export function ReviewPage() {
           </div>
         )}
         {missing.length ? (
-          <ul className="grid gap-2 md:grid-cols-2">
-            {missing.map((m) => (
-              <li key={m.field} id={`missing-${slug(m.field)}`} className="scroll-mt-20 rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-sm dark:border-amber-800 dark:bg-amber-900/10">
-                <div className="font-medium">{m.field}</div>
-                <div className="text-xs text-slate-600 dark:text-slate-400">
-                  {m.why ?? "Not recorded"}
-                  {m.claim && <Cite id={m.claim} />}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <button onClick={() => setShowMissing(!showMissing)} aria-expanded={showMissing} className="btn-outline !py-1 text-xs">
+              {showMissing ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />} {showMissing ? "Hide" : "Show"} {missing.length} missing detail{missing.length > 1 ? "s" : ""}
+            </button>
+            {showMissing && (
+              <>
+                <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                  {missing.map((m) => (
+                    <li key={m.field} id={`missing-${slug(m.field)}`} className="scroll-mt-20 rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-sm dark:border-amber-800 dark:bg-amber-900/10">
+                      <div className="font-medium">{m.field}</div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
+                        {m.why ?? "Not recorded"}
+                        {m.claim && <Cite id={m.claim} />}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <Link to={`/patients/${rec.id}/edit`} className="btn-outline mt-3">
+                  Add these details
+                </Link>
+              </>
+            )}
+          </>
         ) : (
           <p className="text-sm text-slate-500">Nothing missing for this decision.</p>
         )}
-        <Link to={`/patients/${rec.id}/edit`} className="btn-outline mt-3">
-          Add these details
-        </Link>
-
-        <OptionDetails r={r} rec={rec} mode={mode} view={prefs.view} open={detailsOpen} onOpen={() => setDetailsOpen(!detailsOpen)} picked={picked} onPick={setPicked} />
 
         {txIndex >= 0 && <FamilyNotes rec={rec} index={txIndex} />}
 
