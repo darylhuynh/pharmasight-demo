@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, SlidersHorizontal, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
+import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp, FlaskConical, HeartHandshake, Landmark, ListFilter, Lock, MessageSquare, Pill, Plus, Search as SearchIcon, Pin, SlidersHorizontal, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { compareHref, namedFirst } from "../lib/compare";
 import { usePrefs } from "../lib/prefs";
 import { decisionPoints, isArchived, profileSearch, usePatients, type FacetSource } from "../lib/patients";
-import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
+import { evaluate } from "../lib/eligibility";
+import { chipsFromFacets, coverageOf, interpret, promptsFor, symptomOnly as isSymptomOnly, type Chip } from "../lib/interpret";
 import { conceptLabel, FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, sameRelevance, type Result } from "../lib/search";
 import { useSaved } from "../lib/saved";
@@ -22,6 +23,26 @@ import { drugSideEffects, trialSideEffects } from "../lib/sideEffects";
 
 // Picking this in "Search for" opens the archived patients' group, which stays collapsed until asked for.
 const SHOW_ARCHIVED = "__show-archived";
+
+// Trials by registry status. Open means a person could still join; every other status counts as closed.
+type TrialStatus = "open" | "closed" | "all";
+const OPEN_STATUSES = ["RECRUITING", "NOT_YET_RECRUITING", "ENROLLING_BY_INVITATION"];
+const isOpenTrial = (d: SearchDoc) => OPEN_STATUSES.includes(d.status ?? "");
+const byTrialStatus = (results: Result[], s: TrialStatus) => (s === "all" ? results : results.filter((r) => r.doc.type !== "trial" || isOpenTrial(r.doc) === (s === "open")));
+const STATUS_WORDS: Record<string, string> = {
+  RECRUITING: "Recruiting",
+  NOT_YET_RECRUITING: "Not yet recruiting",
+  ENROLLING_BY_INVITATION: "Enrolling by invitation",
+  ACTIVE_NOT_RECRUITING: "Active, not recruiting",
+  COMPLETED: "Completed",
+  TERMINATED: "Terminated",
+  WITHDRAWN: "Withdrawn",
+  SUSPENDED: "Suspended",
+  UNKNOWN: "Status unknown",
+};
+
+// Design 5.4 and ORG-09: one sponsored slot, only for a result at or above this relevance.
+const SPONSOR_THRESHOLD = 70;
 const TABS = [
   { id: "all", label: "All", types: [] as string[] },
   { id: "treatment", label: "Treatments", types: ["treatment", "fda-approved", "supportive-care", "local-treatment"] },
@@ -40,26 +61,35 @@ const AVATAR: Record<string, [string, "brand" | "sky" | "violet" | "amber" | "ro
   regulatory: ["FDA", "amber"],
   community: ["C", "rose"],
 };
-const BIO: Record<string, string> = { alk: "ALK-positive", her2mut: "HER2-mutant", her2ihc3: "HER2-positive (IHC 3+)", her2: "HER2-altered", egfr: "EGFR-mutant" };
+const BIO: Record<string, string> = { alk: "ALK-positive", her2mut: "HER2-mutant", her2ihc3: "HER2-positive", her2: "HER2-altered", egfr: "EGFR-mutant", hr: "hormone receptor-positive", her2neg: "HER2-negative", tnbc: "triple-negative" };
+// Sub-types read after the cancer ("breast cancer with a BRCA1 or BRCA2 mutation").
+const BIO_AFTER: Record<string, string> = { brca: "with a BRCA1 or BRCA2 mutation" };
 const LINE: Record<string, string> = { "first-line": "as a first treatment", "after-alectinib": "after alectinib", "after-lorlatinib": "after lorlatinib", "after-crizotinib": "after crizotinib", "after-any": "after earlier treatment" };
+
+// Lower-case a label's first letter unless its first word is a name or acronym ("GLP-1", "Bardet-Biedl", "ALS").
+const inText = (l: string) => (/[A-Z0-9]/.test(l.split(" ")[0].slice(1)) ? l : l.charAt(0).toLowerCase() + l.slice(1));
 
 // What the search was read as, or null when it names nothing more specific than an area ("cancer").
 function understood(f: QueryFacets, vocab: SearchVocabulary): string | null {
-  // Lower-case a label's first letter unless its first word is a name or acronym ("GLP-1", "Bardet-Biedl").
-  const inText = (l: string) => (/[A-Z0-9]/.test(l.split(" ")[0].slice(1)) ? l : l.charAt(0).toLowerCase() + l.slice(1));
   const named = (facet: string, value?: string) => {
     const l = vocab.entries.find((e) => e.facet === facet && e.value === value)?.label;
     return l ? inText(l) : undefined;
   };
   if (f.area && f.area !== "oncology") {
-    if (!f.disease && !Object.keys(f.concepts ?? {}).length && !Object.keys(f.measures ?? {}).length) return null;
-    const conds = Object.entries(f.concepts ?? {}).filter(([k]) => k !== "drug_class").map(([k, v]) => named(k, v));
+    // Symptoms never read as a match: a search that names only symptoms is about conditions where they can occur.
+    const symptoms = Object.entries(f.concepts ?? {}).filter(([k]) => vocab.facets[k]?.related_only).map(([k, v]) => named(k, v));
+    if (isSymptomOnly(f, vocab)) return `Information about conditions where ${symptoms.join(" and ")} can occur. It is not a diagnosis.`;
+    const own = Object.entries(f.concepts ?? {}).filter(([k]) => !vocab.facets[k]?.related_only);
+    if (!f.disease && !own.length && !Object.keys(f.measures ?? {}).length) return null;
+    const conds = own.filter(([k]) => k !== "drug_class").map(([k, v]) => named(k, v));
     const kind = f.concepts?.drug_class ? named("drug_class", f.concepts.drug_class) : undefined;
     const subject = named("disease", f.disease) ?? named("area", f.area);
     const stated = Object.entries(f.measures ?? {}).map(([k, v]) => `${vocab.facets[k]?.label ?? k} ${v}${vocab.facets[k]?.unit ?? ""}`);
     return `Evidence${kind ? ` on ${kind}` : ""} for ${subject}${conds.length ? ` with ${conds.join(" and ")}` : ""}${stated.length ? `, at ${stated.join(" and ")}` : ""}.`;
   }
-  const bits = [f.biomarker ? BIO[f.biomarker] : "", f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease ? "lung cancer" : ""].filter(Boolean);
+  // Lung cancer reads its type; another cancer (breast) reads its own name.
+  const cancer = f.histology === "nsclc" ? "non-small cell lung cancer" : f.histology === "sclc" ? "small cell lung cancer" : f.disease && f.disease !== "lung" ? (named("disease", f.disease) ?? "") : f.disease ? "lung cancer" : "";
+  const bits = [f.biomarker ? BIO[f.biomarker] ?? "" : "", cancer, f.biomarker ? BIO_AFTER[f.biomarker] ?? "" : ""].filter(Boolean);
   if (!bits.length && !f.stage && !f.line && !f.brain) return null;
   let s = bits.length ? `Evidence for ${bits.join(" ")}` : "Evidence";
   if (f.stage === "metastatic") s += " that has spread";
@@ -130,7 +160,7 @@ export function typeLabel(d: SearchDoc, disease?: string): string {
   return TYPE_INFO[d.type]?.label ?? d.type;
 }
 
-function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolean; disease?: string }) {
+function ResultPost({ r, safety = false, disease, sponsoredFor, unmatched = false }: { r: Result; safety?: boolean; disease?: string; sponsoredFor?: string; unmatched?: boolean }) {
   const { drugs, trials } = useData();
   const prefs = usePrefs();
   const toast = useToast();
@@ -143,7 +173,7 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
   const [av, tone] = AVATAR[d.type] ?? ["?", "brand"];
   const drug = d.drug ? drugs[d.drug] : undefined;
   const sideEffects = safety && TREAT_TYPES.includes(d.type) ? drug?.key_facts?.side_effects : undefined;
-  return (
+  const card = (
     <PostCard
       dim={capped}
       avatar={<Avatar label={av} tone={tone} />}
@@ -165,16 +195,24 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
         </>
       }
       aside={
-        <button onClick={() => setWhy(!why)} aria-expanded={why} aria-label={`Relevance ${r.m.pct}%: why this result is relevant`} className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
-          <MatchPill pct={r.m.pct} capped={capped} />
-          {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+        // A symptom-only search relates results to an area; it does not match them, so no relevance is shown.
+        unmatched ? undefined : (
+          <button onClick={() => setWhy(!why)} aria-expanded={why} aria-label={`Relevance ${r.m.pct}%: why this result is relevant`} className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
+            <MatchPill pct={r.m.pct} capped={capped} />
+            {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        )
       }
       title={titleFor(d, disease)}
       href={d.href}
       external={d.external}
       flairs={
         <>
+          {sponsoredFor && (
+            <Badge tone="violet" title={SPONSOR_HELP}>
+              Sponsored (demo example)
+            </Badge>
+          )}
           {otcFor(d, disease) === "monograph" ? (
             <Badge title="Sold under FDA's rules for its category of over-the-counter medicines (a monograph), without an FDA approval of its own">FDA monograph</Badge>
           ) : (
@@ -232,7 +270,8 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
           <TemplateText t={sideEffects} citeOnce />
         </span>
       ) : (
-        d.headline && <TemplateText t={d.headline} citeOnce={d.type === "fda-approved"} />
+        // A sponsored item is never shown next to efficacy numbers (SRCH-05, ORG-09).
+        d.headline && !sponsoredFor && <TemplateText t={d.headline} citeOnce={d.type === "fda-approved"} />
       )}
       {safety && d.type === "trial" && <span className="block text-slate-600 dark:text-slate-400">{trialSafety(trials[d.id])}</span>}
       {statementFor(d, disease) && <span className="line-clamp-2 italic text-slate-600 dark:text-slate-400">“{statementFor(d, disease)}”</span>}
@@ -251,7 +290,18 @@ function ResultPost({ r, safety = false, disease }: { r: Result; safety?: boolea
       {within && <SearchWithin doc={d} onClose={() => setWithin(false)} />}
     </PostCard>
   );
+  if (!sponsoredFor) return card;
+  return (
+    <div data-sponsored className="relative">
+      <p className="mx-3 mt-1 rounded-t-lg bg-violet-50 px-3 py-1.5 text-xs text-violet-900 dark:bg-violet-900/20 dark:text-violet-100">
+        <span className="font-semibold">Sponsored (demo example).</span> No sponsor paid for this. In the product, a trial's sponsor could pay to show its trial first to people whose details fit its entry rules. This trial was picked by rule: it is open, {sponsoredFor}'s record meets or doesn't contradict its entry rules checked here, and its relevance is at least {SPONSOR_THRESHOLD}%. The relevance shown is unchanged.
+      </p>
+      {card}
+    </div>
+  );
 }
+
+const SPONSOR_HELP = `An example of paid placement. No sponsor paid. In the product, a trial sponsor could pay to show its trial first to people whose details fit its entry rules; it keeps its true relevance score and the "Sponsored" label.`;
 
 type Quality = "strong" | "good" | "weak" | "none";
 interface Filters {
@@ -296,7 +346,39 @@ function Bar({ label, n, total, tone = "bg-brand-500", active, onClick }: { labe
   );
 }
 
-function Findings({ results, tab, filters, setTab, setFilters }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void }) {
+type TrialCounts = { open: number; closed: number; all: number };
+
+// Open (default), Closed, or All trials, with counts, and a plain note of what is hidden.
+function TrialStatusBar({ value, counts, onChange }: { value: TrialStatus; counts: TrialCounts; onChange: (s: TrialStatus) => void }) {
+  const opts: [TrialStatus, string, number][] = [
+    ["open", "Open", counts.open],
+    ["closed", "Closed", counts.closed],
+    ["all", "All", counts.all],
+  ];
+  const hidden = value === "open" ? counts.closed : value === "closed" ? counts.open : 0;
+  return (
+    <div data-trial-status className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 px-3 text-xs">
+      <span className="text-slate-500">Trials:</span>
+      <span role="group" aria-label="Trial status" className="inline-flex rounded-full bg-soft p-0.5 dark:bg-slate-800">
+        {opts.map(([id, label, n]) => (
+          <button key={id} onClick={() => onChange(id)} aria-pressed={value === id} className={cx("rounded-full px-2.5 py-1 font-semibold", value === id ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white" : "text-slate-600 dark:text-slate-400")}>
+            {label} <span className="font-normal text-slate-400">{n}</span>
+          </button>
+        ))}
+      </span>
+      {hidden > 0 && (
+        <span className="text-slate-500">
+          {value === "open" ? `${hidden} closed ${hidden === 1 ? "trial is" : "trials are"} hidden (completed, stopped, or no longer enrolling).` : `${hidden} open ${hidden === 1 ? "trial is" : "trials are"} hidden.`}{" "}
+          <button onClick={() => onChange("all")} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+            Show all
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Findings({ results, tab, filters, setTab, setFilters, noRelevance = false }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void; noRelevance?: boolean }) {
   const { trials, publications, feed } = useData();
   const total = results.length;
   // Each count is what the list would show after clicking it, with the other filters still applied.
@@ -314,13 +396,17 @@ function Findings({ results, tab, filters, setTab, setFilters }: { results: Resu
     <SideCard title="About these results">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
       <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter; each number shows what you'll get with your other filters applied.</div>
-      <div className="label mt-4 mb-1">How relevant they are</div>
-      <div className="space-y-0.5">
-        <Bar label="Highly relevant (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
-        <Bar label="Relevant (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
-        <Bar label="Less relevant" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
-        <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
-      </div>
+      {!noRelevance && (
+        <>
+          <div className="label mt-4 mb-1">How relevant they are</div>
+          <div className="space-y-0.5">
+            <Bar label="Highly relevant (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
+            <Bar label="Relevant (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
+            <Bar label="Less relevant" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
+            <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
+          </div>
+        </>
+      )}
       <div className="label mt-4 mb-1">By type</div>
       <div className="space-y-0.5">
         {byType.map((t) => (
@@ -381,7 +467,12 @@ function SumBlock({ icon: Icon, title, n, onOpen, children }: { icon: typeof Pil
   );
 }
 
-function Summary({ results, facets, query, onTab, safety }: { results: Result[]; facets: QueryFacets; query: string; onTab: (t: string) => void; safety: boolean }) {
+const phaseWords = (t: Trial | undefined) => (t?.phases ?? []).filter((p) => p !== "NA").map((p) => p.replace(/^EARLY_PHASE1$/, "Early phase 1").replace(/^PHASE(\d)$/, "Phase $1")).join("/");
+// The search details a result fits fully, in words ("cancer type, test result, line of treatment").
+const fitsWords = (r: Result) =>
+  [...new Set(r.m.breakdown.filter((b) => b.facet !== "area" && !b.excluded && b.score >= 0.85).map((b) => FACET_LABEL[b.facet].toLowerCase()))].join(", ");
+
+function Summary({ results, facets, query, onTab, safety, only, trialStatus, trialCounts, onTrialStatus }: { results: Result[]; facets: QueryFacets; query: string; onTab: (t: string) => void; safety: boolean; only?: string; trialStatus: TrialStatus; trialCounts: TrialCounts; onTrialStatus: (s: TrialStatus) => void }) {
   const { drugs, trials, publications, app, compare, vocabulary } = useData();
   const [qs, setQs] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
@@ -397,16 +488,21 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
       treat.push(r);
     }
   }
+  // When the search also found medicines, care that isn't a drug treatment has its own block after them: a separate kind
+  // of care, not a ranking (design 6.2, 11.13).
+  const isCare = (r: Result) => r.doc.type === "supportive-care" || r.doc.type === "local-treatment";
+  const care = treat.some((r) => !isCare(r)) ? treat.filter(isCare) : [];
+  const meds = care.length ? treat.filter((r) => !isCare(r)) : treat;
   // The treatment count covers every treatment result; the list names each medicine that matches once. What the count
   // adds is said under the list: medicines ruled out for this search, and medicines listed once for each use.
   const treatResults = results.filter((r) => TREAT_TYPES.includes(r.doc.type));
   const ruledOut = new Set(treatResults.filter((r) => r.doc.drug && !seen.has(r.doc.drug)).map((r) => r.doc.drug)).size;
   const perUse = ok.filter((r) => TREAT_TYPES.includes(r.doc.type) && r.doc.drug && seen.has(r.doc.drug)).length > treat.length;
   const TREAT_SHOWN = 8;
-  const selected = treat.find((r) => r.doc.drug === pick) ?? treat[0];
+  const selected = meds.find((r) => r.doc.drug === pick) ?? meds[0];
   // Compare the medicine shown with the next one this search found.
   const selKey = selected?.doc.drug;
-  const peer = selKey && compare.drugs[selKey] ? namedFirst(compare, treat.map((r) => r.doc.drug!), query).find((k) => k !== selKey && compare.drugs[k]) : undefined;
+  const peer = selKey && compare.drugs[selKey] ? namedFirst(compare, meds.map((r) => r.doc.drug!), query).find((k) => k !== selKey && compare.drugs[k]) : undefined;
   const compareTo = selKey && peer ? compareHref(selKey, peer, typeof facets.disease === "string" ? facets.disease : undefined) : null;
   const pairNote = selKey ? compare.pairs.find((p) => p.fit_scenario && p.drugs.includes(selKey)) : undefined;
   const drug = selected ? drugs[selected.doc.drug!] : null;
@@ -423,25 +519,40 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
   const fda = ok.filter((r) => r.doc.type === "regulatory").sort((a, b) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? ""));
   const posts = ok.map((r) => (r.doc.type === "community" ? app.community.find((p) => p.id === r.doc.id) : undefined)).filter((p): p is NonNullable<typeof p> => !!p).sort((a, b) => b.comments - a.comments);
   const capped = results.find((r) => TREAT_TYPES.includes(r.doc.type) && r.m.breakdown.some((b) => b.excluded && b.claim));
+  // When no medicine matches (a rare disease with few or no approved drugs), the summary leads with care that isn't a
+  // drug treatment and the trials, instead of an empty treatments section.
+  const careOnly = treat.length > 0 && !treat.some((r) => r.doc.type === "fda-approved" || (r.doc.type === "treatment" && !r.doc.id.startsWith("option-")));
+  const show = (id: string) => !only || only === id;
+  const closedNote = trialStatus === "open" && trialCounts.closed > 0 && (
+    <span className="mt-0.5 block text-xs text-slate-500">
+      Open trials only; {trialCounts.closed} closed {trialCounts.closed === 1 ? "trial is" : "trials are"} not counted.{" "}
+      <button onClick={() => onTrialStatus("all")} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+        Include them
+      </button>
+    </span>
+  );
   const lead = understood(facets, vocabulary);
+  // A symptom-only search relates results to an area without matching them, so relevance is not quoted.
+  const related = isSymptomOnly(facets, vocabulary);
   const found = (
     [
       ["treatment", count(TREAT_TYPES), "treatment", "treatments"],
-      ["trial", count(["trial"]), "trial", "trials"],
+      ["trial", count(["trial"]), trialStatus === "open" ? "open trial" : trialStatus === "closed" ? "closed trial" : "trial", trialStatus === "open" ? "open trials" : trialStatus === "closed" ? "closed trials" : "trials"],
       ["publication", count(["publication"]), "publication", "publications"],
       ["regulatory", count(["regulatory"]), "FDA update", "FDA updates"],
       ["community", count(["community"]), "community post", "community posts"],
     ] as [string, number, string, string][]
-  ).filter(([, n]) => n > 0);
+  ).filter(([id, n]) => n > 0 && show(id));
+  const tabLabel = only ? TABS.find((t) => t.id === only)?.label : undefined;
   return (
-    <section className="mb-3 rounded-2xl border border-line p-4 dark:border-slate-800">
+    <section data-summary={only ?? "all"} className="mb-3 rounded-2xl border border-line p-4 dark:border-slate-800">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-        <Pin className="h-3.5 w-3.5" /> Summary
+        <Pin className="h-3.5 w-3.5" /> {tabLabel ? `Summary: ${tabLabel}` : "Summary"}
       </div>
       <p className="text-sm leading-relaxed">
         {lead ? `${lead} Found` : query ? `For “${query}”, we found` : "We found"}{" "}
         {found.length === 0
-          ? "no matching results"
+          ? `no matching ${tabLabel ? tabLabel.toLowerCase() : "results"}`
           : found.map(([id, n, one, many], i) => (
               <span key={id}>
                 {i > 0 && (i === found.length - 1 ? (found.length > 2 ? ", and " : " and ") : ", ")}
@@ -452,24 +563,25 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
             ))}
         .
       </p>
-      {found.length > 0 && !facets.disease && !facets.biomarker && !facets.drug && (
+      {found.length > 0 && !only && !facets.disease && !facets.biomarker && !facets.drug && (
         <p className="mt-1 text-xs text-slate-500">
           {facets.area === "oncology" ? "Add a cancer type, test result, or past treatment to narrow this down." : "Add a condition or medicine to narrow this down."}
         </p>
       )}
 
-      {(drug || approvedOnly) && (
+      {show("treatment") && (drug || approvedOnly) && (
         <div className="mt-4">
-          <SumBlock icon={Pill} title="Treatments" n={treat.length} onOpen={() => onTab("treatment")}>
+          <SumBlock icon={Pill} title={careOnly ? "Care that isn't a drug treatment" : "Treatments"} n={meds.length} onOpen={() => onTab("treatment")}>
+            {careOnly && <p className="mb-1 text-xs text-slate-500">No medicine in the collected evidence matches this search. These are the care options found; trials are below.</p>}
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {(allTreat ? treat : treat.slice(0, TREAT_SHOWN)).map((r) => (
+              {(allTreat ? meds : meds.slice(0, TREAT_SHOWN)).map((r) => (
                 <button key={r.doc.drug} onClick={() => setPick(r.doc.drug!)} title={`Relevance to your search: ${r.m.pct}%. ${RELEVANCE_HELP}`} className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", r === selected ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-soft text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300")}>
                   {drugs[r.doc.drug!]?.name ?? r.doc.title.replace(/\s*\(.*\)$/, "")}
                 </button>
               ))}
-              {treat.length > TREAT_SHOWN && (
+              {meds.length > TREAT_SHOWN && (
                 <button onClick={() => setAllTreat(!allTreat)} aria-expanded={allTreat} className="rounded-full border border-line px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-soft dark:border-slate-700 dark:text-brand-300">
-                  {allTreat ? "Show fewer" : `+${treat.length - TREAT_SHOWN} more`}
+                  {allTreat ? "Show fewer" : `+${meds.length - TREAT_SHOWN} more`}
                 </button>
               )}
             </div>
@@ -550,6 +662,32 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
         </div>
       )}
 
+      {show("treatment") && care.length > 0 && (
+        <div className="mt-4" data-summary-care>
+          <SumBlock icon={HeartHandshake} title="Care that isn't a drug treatment" n={care.length} onOpen={() => onTab("treatment")}>
+            <p className="text-xs text-slate-500">A separate kind of care from the medicines above, not a ranking.</p>
+            <ul className="mt-1 space-y-1.5">
+              {care.map((r) => {
+                const o = drugs[r.doc.drug!];
+                return (
+                  <li key={r.doc.id}>
+                    <Link to={r.doc.href} className="font-semibold text-slate-900 hover:underline dark:text-white">
+                      {o?.name ?? r.doc.title}
+                    </Link>
+                    {o?.plain && (
+                      <span className="mt-0.5 line-clamp-3 block">
+                        <TemplateText t={o.plain} citeOnce />
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </SumBlock>
+        </div>
+      )}
+
+      {!only && (
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         {trialRes.length > 0 && (
           <SumBlock icon={FlaskConical} title="Clinical trials" n={count(["trial"])} onOpen={() => onTab("trial")}>
@@ -560,11 +698,12 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
                 Most relevant:{" "}
                 <Link to={bestTrial.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
                   {bestTrial.doc.title}
-                </Link>{" "}
-                (relevance {bestTrial.m.pct}%).
+                </Link>
+                {!related && ` (relevance ${bestTrial.m.pct}%)`}.
               </>
             )}
             {facets.line === "after-lorlatinib" && <span className="block text-xs text-slate-500">No approved ALK pill has published results specifically after lorlatinib.</span>}
+            {closedNote}
           </SumBlock>
         )}
         {pubs.length > 0 && (
@@ -598,7 +737,96 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
           </SumBlock>
         )}
       </div>
+      )}
 
+      {only === "trial" && (
+        <div className="mt-3 text-sm">
+          {trialRes.length > 0 && (
+            <p className="text-slate-700 dark:text-slate-300">
+              {recruiting.length} recruiting, {phase3.length} phase 3, {usSites.length} with US sites.
+            </p>
+          )}
+          <TopList
+            items={[...trialRes].sort((a, b) => b.m.pct - a.m.pct).slice(0, 3)}
+            render={(r) => (
+              <>
+                <Link to={r.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
+                  {r.doc.title}
+                </Link>
+                <span className="block text-xs text-slate-500">
+                  {[phaseWords(trials[r.doc.id]), STATUS_WORDS[r.doc.status ?? ""] ?? r.doc.status, r.doc.us_sites ? "US sites" : null, !related && `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
+                </span>
+                {fitsWords(r) && <span className="block text-xs text-slate-600 dark:text-slate-400">Fits your search on: {fitsWords(r)}.</span>}
+              </>
+            )}
+          />
+          {facets.line === "after-lorlatinib" && <p className="mt-2 text-xs text-slate-500">No approved ALK pill has published results specifically after lorlatinib.</p>}
+        </div>
+      )}
+      {only === "publication" && pubs.length > 0 && (
+        <div className="mt-3 text-sm">
+          <p>
+            Newest:{" "}
+            <a href={pubs[0].doc.href} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:underline dark:text-white">
+              {pubs[0].doc.title}
+            </a>{" "}
+            <span className="text-xs text-slate-500">
+              ({publications[pubs[0].doc.pmid!]?.journal}, {monthLabel(publications[pubs[0].doc.pmid!]?.available_from)})
+            </span>
+          </p>
+          <p className="mt-2 text-xs font-semibold text-slate-500">Most relevant</p>
+          <TopList
+            items={[...pubs].sort((a, b) => b.m.pct - a.m.pct).slice(0, 3)}
+            render={(r) => (
+              <>
+                <a href={r.doc.href} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:underline dark:text-white">
+                  {r.doc.title}
+                </a>
+                <span className="block text-xs text-slate-500">
+                  {[publications[r.doc.pmid!]?.journal, monthLabel(publications[r.doc.pmid!]?.available_from), !related && `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
+                </span>
+              </>
+            )}
+          />
+        </div>
+      )}
+      {only === "regulatory" && fda.length > 0 && (
+        <div className="mt-3 text-sm">
+          <p className="text-xs font-semibold text-slate-500">Latest</p>
+          <TopList
+            items={fda.slice(0, 3)}
+            render={(r) => (
+              <>
+                <Link to={r.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
+                  {r.doc.title}
+                </Link>{" "}
+                <span className="text-xs text-slate-500">({monthLabel(r.doc.updated)})</span>
+                {r.doc.statement && <span className="mt-0.5 line-clamp-2 block text-xs italic text-slate-500">“{r.doc.statement}”</span>}
+              </>
+            )}
+          />
+        </div>
+      )}
+      {only === "community" && posts.length > 0 && (
+        <div className="mt-3 text-sm">
+          <p className="text-xs font-semibold text-slate-500">Most discussed</p>
+          <TopList
+            items={posts.slice(0, 3)}
+            render={(p) => (
+              <>
+                <Link to={`/community/${p.id}`} className="font-medium text-slate-900 hover:underline dark:text-white">
+                  {p.title}
+                </Link>{" "}
+                <span className="text-xs text-slate-500">({p.comments} comments)</span>
+              </>
+            )}
+          />
+          <p className="mt-2 text-xs text-slate-500">Community posts are members' experiences, not verified evidence; facts they cite link to checked sources.</p>
+        </div>
+      )}
+
+      {show("treatment") && (
+      <>
       <button onClick={() => setQs(!qs)} className="mt-4 flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
         Questions for your care team {qs ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
@@ -625,7 +853,22 @@ function Summary({ results, facets, query, onTab, safety }: { results: Result[];
           </li>
         </ul>
       )}
+      </>
+      )}
     </section>
+  );
+}
+
+// Up to three items, one per row.
+function TopList<T>({ items, render }: { items: T[]; render: (item: T) => ReactNode }) {
+  return (
+    <ul className="mt-1.5 space-y-2">
+      {items.map((it, i) => (
+        <li key={i} className="border-l-2 border-line pl-2.5 dark:border-slate-700">
+          {render(it)}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -731,8 +974,16 @@ export function SearchPage() {
       p.set("tab", t);
       return p;
     });
-  // Carried into searches this page starts, so the reader stays on the tab they were viewing.
-  const keepTab = tabParam || tab !== "all" ? `&tab=${tab}` : "";
+  // Open, closed, or all trials; open by default and kept in the URL (&trials=closed).
+  const statusParam = params.get("trials");
+  const trialStatus: TrialStatus = statusParam === "closed" || statusParam === "all" ? statusParam : "open";
+  const setTrialStatus = (s: TrialStatus) =>
+    setParams((p) => {
+      p.set("trials", s);
+      return p;
+    });
+  // Carried into searches this page starts, so the reader stays on the tab and trial status they were viewing.
+  const keepView = `${tabParam || tab !== "all" ? `&tab=${tab}` : ""}${statusParam ? `&trials=${trialStatus}` : ""}`;
   const [sort, setSort] = useState<SortKey>("best");
   const [showCapped, setShowCapped] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
@@ -759,17 +1010,32 @@ export function SearchPage() {
   const [closestAnyway, setClosestAnyway] = useState(false);
   useEffect(() => setClosestAnyway(false), [facets]);
   const gated = coverage.outside.length > 0 && !closestAnyway;
+  // A search that names symptoms and nothing from the hierarchy (design 5.4): results are about the conditions where the
+  // symptoms can occur, never matched to them.
+  const symptomOnly = isSymptomOnly(facets, data.vocabulary);
+  const relatedConditions = useMemo(() => {
+    if (!symptomOnly) return [];
+    const scopes = new Set(data.vocabulary.entries.filter((e) => facets.concepts?.[e.facet] === e.value && data.vocabulary.facets[e.facet]?.related_only).flatMap((e) => e.scopes));
+    return data.vocabulary.entries.filter((e) => e.facet === "disease" && e.scopes.some((s) => scopes.has(s)));
+  }, [symptomOnly, facets.concepts, data.vocabulary]);
   const outcome = useMemo(() => runSearch(data.index, facets, rec ? override : (base?.text ?? q), confidence), [data.index, facets, q, rec, override, confidence, base]);
+  // Every count and list below reads trials through the status filter, so a number always equals what it opens.
+  const shown = useMemo(() => byTrialStatus(outcome.results, trialStatus), [outcome.results, trialStatus]);
+  const trialCounts = useMemo(() => {
+    const all = outcome.results.filter((r) => r.doc.type === "trial");
+    const open = all.filter((r) => isOpenTrial(r.doc)).length;
+    return { open, closed: all.length - open, all: all.length };
+  }, [outcome.results]);
   const dpTitle = dps.find((d) => d.id === dp)?.title ?? dp;
   const saveSpec = rec ? { q: override, patient: rec.id, dp, label: `${rec.patient.nickname} · ${dpTitle}${override ? ` + ${override}` : ""}` } : { q, label: q };
   const isSaved = prefs.savedSearches.some((x) => x.q === saveSpec.q && x.patient === (rec?.id ?? undefined) && x.dp === (rec ? dp : undefined));
   const applyOverride = (e: FormEvent) => {
     e.preventDefault();
     if (!rec) return;
-    nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}${keepTab}`);
+    nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}${keepView}`);
   };
   const list = useMemo(() => {
-    let rs = applyFilters(outcome.results, filters, tab, data.trials, data.feed.generated_at);
+    let rs = applyFilters(shown, filters, tab, data.trials, data.feed.generated_at);
     const byDate = (a: Result, b: Result) => (b.doc.updated ?? "").localeCompare(a.doc.updated ?? "");
     const bucket = (r: Result) => (r.m.excludedReasons.length ? 0 : r.m.pct >= 85 ? 3 : r.m.pct >= 60 ? 2 : 1);
     if (sort === "newest") rs = [...rs].sort(byDate);
@@ -777,9 +1043,30 @@ export function SearchPage() {
     else rs = [...rs].sort((a, b) => bucket(b) - bucket(a) || (safety ? safetyRank(a, data.trials) - safetyRank(b, data.trials) : 0) || b.m.pct - a.m.pct || sameRelevance(a.doc, b.doc) || byDate(a, b));
     if (filters.quality) return { ok: rs, capped: [] };
     return { ok: rs.filter((r) => !r.m.excludedReasons.length), capped: rs.filter((r) => r.m.excludedReasons.length > 0) };
-  }, [outcome, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
+  }, [shown, tab, sort, filters, data.trials, data.feed.generated_at, safety]);
   // A comparison question ("lorbrena vs alecensa") offers the first two treatments it found that can be compared.
   const comparable = namedFirst(data.compare, [...new Set(list.ok.filter((r) => TREAT_TYPES.includes(r.doc.type) && r.doc.drug && data.compare.drugs[r.doc.drug]).map((r) => r.doc.drug!))], q);
+  // Demo of paid trial matching (design 10): in a patient search, the most relevant open trial at or above the sponsor
+  // threshold whose entry rules the record meets or doesn't contradict takes the one sponsored slot. Contradicting means
+  // a registered age or sex limit or a facet the search rules out, or a tested entry criterion the record does not meet.
+  // Only for someone who could still join: a living patient, not archived, at the current decision point.
+  const canSponsor = !!rec && rec.patient.status !== "deceased" && !isArchived(rec) && dp === dps[dps.length - 1]?.id;
+  const testedCriteria = useMemo(() => {
+    const by: Record<string, string[]> = {};
+    for (const c of Object.values(data.claims)) if (c.trial && c.test) (by[c.trial] ??= []).push(c.id);
+    return by;
+  }, [data.claims]);
+  const sponsored = useMemo(() => {
+    if (!rec || !canSponsor || (tab !== "all" && tab !== "trial")) return null;
+    const ctx = { claims: data.claims, classes: data.app.drug_classes };
+    const fits = (r: Result) =>
+      r.doc.type === "trial" &&
+      isOpenTrial(r.doc) &&
+      r.m.pct >= SPONSOR_THRESHOLD &&
+      !r.m.excludedReasons.length &&
+      !(testedCriteria[r.doc.id] ?? []).some((id) => evaluate(id, rec, dp, { result: "", why: "" }, ctx).result === "does not meet");
+    return list.ok.filter(fits).sort((a, b) => b.m.pct - a.m.pct)[0] ?? null;
+  }, [rec, canSponsor, tab, dp, list.ok, testedCriteria, data.claims, data.app.drug_classes]);
   const filtering = Object.values(filters).some(Boolean);
   useEffect(() => setShowCapped(filtering), [filtering]);
   const activeFilters: [keyof Filters, string][] = [
@@ -837,7 +1124,7 @@ export function SearchPage() {
                 {dps.length > 1 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {dps.map((r) => (
-                      <button key={r.id} onClick={() => nav(`/search?patient=${rec.id}&dp=${r.id}${keepTab}`)} title={r.title} className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", dp === r.id ? "bg-brand-600 text-white" : "bg-white text-slate-600 dark:bg-slate-800")}>
+                      <button key={r.id} onClick={() => nav(`/search?patient=${rec.id}&dp=${r.id}${keepView}`)} title={r.title} className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", dp === r.id ? "bg-brand-600 text-white" : "bg-white text-slate-600 dark:bg-slate-800")}>
                         {r.date ? `${r.title} · ${monthLabel(r.date)}` : r.title}
                       </button>
                     ))}
@@ -845,7 +1132,7 @@ export function SearchPage() {
                 )}
               </SideCard>
             )}
-            {!gated && <Findings results={outcome.results} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} />}
+            {!gated && <Findings results={shown} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} noRelevance={symptomOnly} />}
             <Disclaimer />
           </>
         }
@@ -873,7 +1160,7 @@ export function SearchPage() {
                 value={rec?.id ?? ""}
                 onChange={(e) => {
                   if (e.target.value === SHOW_ARCHIVED) return setShowArchived(true);
-                  nav(e.target.value ? `/search?patient=${e.target.value}${q ? `&add=${encodeURIComponent(q)}` : ""}${keepTab}` : `/search?q=${encodeURIComponent(override || q || "ALK-positive NSCLC")}${keepTab}`);
+                  nav(e.target.value ? `/search?patient=${e.target.value}${q ? `&add=${encodeURIComponent(q)}` : ""}${keepView}` : `/search?q=${encodeURIComponent(override || q || "ALK-positive NSCLC")}${keepView}`);
                 }}
                 className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
                 aria-label="Search for"
@@ -902,7 +1189,7 @@ export function SearchPage() {
         </div>
         <div className="mt-2 flex gap-1 overflow-x-auto px-2 scrollbar-thin">
           {TABS.map((t) => {
-            const n = t.types.length ? outcome.results.filter((r) => t.types.includes(r.doc.type)).length : outcome.results.length;
+            const n = t.types.length ? shown.filter((r) => t.types.includes(r.doc.type)).length : shown.length;
             return (
               <button key={t.id} onClick={() => changeTab(t.id)} className={tab === t.id ? "action !bg-slate-200 dark:!bg-slate-700" : "btn-ghost !px-3 !py-1.5 !text-xs"}>
                 {t.label} {!gated && <span className="text-slate-400">{n}</span>}
@@ -919,7 +1206,7 @@ export function SearchPage() {
               <input id="override" value={overrideDraft} onChange={(e) => setOverrideDraft(e.target.value)} placeholder="For example: HER2 mutation, no brain metastases, trials only" className="min-w-0 flex-1 rounded-full border border-line bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900" />
               <button className="btn-primary">Update</button>
               {override && (
-                <button type="button" onClick={() => nav(`/search?patient=${rec.id}&dp=${dp}${keepTab}`)} className="btn-ghost">
+                <button type="button" onClick={() => nav(`/search?patient=${rec.id}&dp=${dp}${keepView}`)} className="btn-ghost">
                   Reset
                 </button>
               )}
@@ -1007,6 +1294,23 @@ export function SearchPage() {
             </div>
           ) : null;
         })}
+        {relatedConditions.length > 0 && (
+          <div data-related-conditions className="mx-3 mt-3 rounded-xl border border-line px-3 py-2 text-sm dark:border-slate-800">
+            <span className="font-semibold">Conditions where these symptoms can occur: </span>
+            {relatedConditions.map((e, i) => (
+              <span key={e.value}>
+                {i > 0 && ", "}
+                <Link to={`/search?q=${encodeURIComponent(e.short ?? e.label)}`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  {e.label}
+                </Link>
+              </span>
+            ))}
+            .
+            <span className="mt-0.5 block text-xs text-slate-500">
+              {relatedConditions.length === 1 ? "The only one" : "The ones"} Pharmasight has collected so far. The results below are information about {relatedConditions.length === 1 ? "it" : "them"}; they are not matched to your symptoms.
+            </span>
+          </div>
+        )}
         {!!base?.corrections.length && (
           <p className="mt-2 px-3 text-sm text-slate-600 dark:text-slate-300">
             Showing results for <span className="font-semibold">“{base.text.trim()}”</span>.{" "}
@@ -1036,10 +1340,21 @@ export function SearchPage() {
                   </Link>
                 </span>
               ))}
-              , which Pharmasight collects separately; the results below are for {(chips.find((c) => c.facet === "disease")?.label ?? chips.find((c) => c.facet === "area")?.label ?? "the rest of your search").toLowerCase()}. Select a link to search it on its own.
+              , which Pharmasight collects separately; the results below are for {inText(chips.find((c) => c.facet === "disease")?.label ?? chips.find((c) => c.facet === "area")?.label ?? "the rest of your search")}. Select a link to search it on its own.
             </Notice>
           </div>
         )}
+        {!edited && (base?.symptomAlso ?? []).map((s) => (
+          <div key={s.query} className="mx-3 mt-3">
+            <Notice tone="sky" title={`“${s.term}” can also be a symptom.`}>
+              The results below read it as a condition.{" "}
+              <Link to={`/search?q=${encodeURIComponent(s.query)}`} className="font-semibold underline">
+                Search {s.label.toLowerCase()} as a symptom
+              </Link>{" "}
+              to see the conditions where it can occur.
+            </Notice>
+          </div>
+        ))}
         {coverage.outside.length > 0 && (
           <div className="mx-3 mt-3">
             <Notice tone="sky" title={`${coverage.outside.map((e) => e.label).join(" and ")} ${coverage.outside.length > 1 ? "are" : "is"} not covered yet.`}>
@@ -1057,9 +1372,11 @@ export function SearchPage() {
           </div>
         )}
         <div className={cx("mt-3", gated && "hidden")}>
-          {tab === "all" && !activeFilters.length && <Summary key={JSON.stringify(facets)} results={outcome.results} facets={facets} query={q} onTab={changeTab} safety={safety} />}
-          {list.ok.map((r) => (
-            <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} />
+          {(tab === "all" || tab === "trial") && trialCounts.all > 0 && <TrialStatusBar value={trialStatus} counts={trialCounts} onChange={setTrialStatus} />}
+          {!activeFilters.length && <Summary key={`${tab}-${JSON.stringify(facets)}`} only={tab === "all" ? undefined : tab} results={shown} facets={facets} query={q} onTab={changeTab} safety={safety} trialStatus={trialStatus} trialCounts={trialCounts} onTrialStatus={setTrialStatus} />}
+          {sponsored && <ResultPost key={`sponsored-${sponsored.doc.id}`} r={sponsored} safety={safety} disease={facets.disease} sponsoredFor={rec!.patient.nickname} />}
+          {list.ok.filter((r) => r !== sponsored).map((r) => (
+            <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} unmatched={symptomOnly} />
           ))}
           {list.ok.length === 0 && <p className="px-3 py-8 text-center text-sm text-slate-500">No matching results.</p>}
           {list.capped.length > 0 && (

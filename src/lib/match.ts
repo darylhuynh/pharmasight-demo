@@ -66,12 +66,14 @@ export interface MatchResult {
 // Drug class without the generation ("ALK inhibitor"), and the scopes' concept facets, from the published vocabulary;
 // set once the data has loaded.
 let CLASS_FAMILY: Record<string, string> = {};
-let CONCEPT_FACETS: Record<string, { label: string; weight: number; unit?: string }> = {};
-export function setSearchVocabulary(classes: Record<string, string>, facets: Record<string, { label: string; weight: number; unit?: string }>) {
+let CONCEPT_FACETS: Record<string, { label: string; weight: number; unit?: string; related_only?: boolean }> = {};
+export function setSearchVocabulary(classes: Record<string, string>, facets: Record<string, { label: string; weight: number; unit?: string; related_only?: boolean }>) {
   CLASS_FAMILY = Object.fromEntries(Object.entries(classes).map(([k, v]) => [k, v.replace(/\s*\(.*\)$/, "")]));
   CONCEPT_FACETS = facets;
 }
 export const conceptLabel = (key: string) => CONCEPT_FACETS[key]?.label ?? key;
+// Symptoms relate a search to an area but never match content (design 11.13).
+export const isRelatedOnly = (key: string) => !!CONCEPT_FACETS[key]?.related_only;
 
 function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: boolean } {
   if (!t) return { score: TIER_SCORE["not-stated"], tier: "not stated", excluded: false };
@@ -233,6 +235,7 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
   // A scope's concept facets: the content names the value, names another value of the facet, or does not say.
   if (!skip.has("concepts")) {
     for (const [key, value] of Object.entries(q.concepts ?? {})) {
+      if (isRelatedOnly(key)) continue;
       const named = doc.facets?.concepts?.[key];
       const s = !named ? NOT_STATED : named.includes(value) ? hierarchy(1, "exact") : hierarchy(0.3, "different", `About a different ${conceptLabel(key).toLowerCase()}`);
       breakdown.push({ facet: "concepts", ...s, concept: key });

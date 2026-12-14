@@ -37,6 +37,8 @@ export interface Interpretation {
   // Conditions or areas the search also named that belong to another area ("cholesterol and weight loss"): only one area
   // is searched at a time, and these are offered as their own searches.
   also: { label: string; query: string }[];
+  // A word read as a condition that can also be a symptom ("cramps"), offered as a symptom search.
+  symptomAlso: { term: string; label: string; query: string }[];
   unrecognized: string[];
   goal?: "feel_better" | "live_longer" | "shrink" | "control" | "cure";
 }
@@ -50,6 +52,8 @@ interface Term {
 interface Compiled {
   terms: Term[];
   lineDrugs: { entry: VocabularyEntry; re: RegExp }[];
+  // Words that are both a symptom and something else ("cramps": pain relief, or a symptom of ALS), to the symptom entry.
+  dual: Map<string, VocabularyEntry>;
 }
 
 const AFTER_WORDS = "progress(?:ed|ion|ing)?|failed|failure|after|post|resistant to|resistance to|stopped working on|grew on|relapsed on|refractory to";
@@ -70,9 +74,13 @@ const cache = new WeakMap<SearchVocabulary, Compiled>();
 function compile(vocab: SearchVocabulary): Compiled {
   const hit = cache.get(vocab);
   if (hit) return hit;
+  const related = (e: VocabularyEntry) => !!vocab.facets[e.facet]?.related_only;
+  // On a tie, the other reading is read first; interpret() decides between it and the symptom (design 4, levels).
   const terms = vocab.entries
     .flatMap((entry) => entry.synonyms.map((s) => ({ re: bounded(termPattern(s)), entry, length: s.length })))
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => b.length - a.length || Number(related(a.entry)) - Number(related(b.entry)));
+  const others = new Set(vocab.entries.filter((e) => !related(e)).flatMap((e) => e.synonyms));
+  const dual = new Map(vocab.entries.filter(related).flatMap((e) => e.synonyms.filter((s) => others.has(s)).map((s) => [s, e] as const)));
   // "Progressed on alectinib" is a line of therapy, for each drug that has a line key (after-<drug>) in the evidence.
   const lineDrugs = vocab.entries
     .filter((e) => e.facet === "drug" && vocab.line_keys.includes(`after-${e.value}`))
@@ -80,7 +88,7 @@ function compile(vocab: SearchVocabulary): Compiled {
       const alts = [...entry.synonyms].sort((a, b) => b.length - a.length).map(termPattern).join("|");
       return { entry, re: new RegExp(`(?<![a-z0-9])(?:${AFTER_WORDS})\\s+(?:on\\s+|to\\s+|with\\s+)?(?:${alts})(?![a-z0-9])`) };
     });
-  const out = { terms, lineDrugs };
+  const out = { terms, lineDrugs, dual };
   cache.set(vocab, out);
   return out;
 }
@@ -169,6 +177,20 @@ export function interpret(typed: string, vocab: SearchVocabulary, persona: "care
   const read = readConcepts(text, vocab);
   const found = read.found;
   text = read.rest;
+  const relatedOnly = (x: Found) => !!vocab.facets[x.entry.facet]?.related_only;
+  // A word that is both a symptom and a condition ("cramps") follows the levels (design 4): with anything else from the
+  // hierarchy named ("cramps and cancer"), that decides the search and the word is the symptom, its other reading offered
+  // on its own; alone, it is the condition, with the symptom reading offered.
+  const dualAlso: Interpretation["also"] = [];
+  const symptomAlso: Interpretation["symptomAlso"] = [];
+  for (const x of found) {
+    const symptom = relatedOnly(x) ? undefined : compile(vocab).dual.get(x.from.toLowerCase());
+    if (!symptom) continue;
+    if (found.some((y) => y !== x && !relatedOnly(y))) {
+      dualAlso.push({ label: x.entry.label, query: x.from });
+      x.entry = symptom;
+    } else symptomAlso.push({ term: x.from, label: symptom.label, query: symptom.label.toLowerCase() });
+  }
   const first = (facet: VocabularyEntry["facet"]) => found.filter((x) => x.entry.facet === facet).sort((a, b) => a.at - b.at)[0];
 
   const brain = take(/\b(brain (?:mets|metastases|metastasis|tumou?rs?|spread)|cns (?:mets|metastases|disease)?|intracranial|leptomeningeal|brain)\b/);
@@ -205,13 +227,15 @@ export function interpret(typed: string, vocab: SearchVocabulary, persona: "care
     f.concepts = { ...f.concepts, [x.entry.facet]: x.entry.value };
     chips.push({ facet: "concepts", concept: x.entry.facet, label: x.entry.label, from: x.from });
   }
-  // A scope's own facets imply its area ("weight-loss shots for sleep apnea"); drugs do not, since a drug can span areas.
-  const conceptEntry = found.find((x) => !BUILT_IN.has(x.entry.facet))?.entry;
+  // A scope's own facets imply its area ("weight-loss shots for sleep apnea"); drugs do not, since a drug can span areas. A
+  // symptom sits below every level: it implies its area only when nothing from the hierarchy is named ("muscle weakness
+  // on a statin" stays with statins, "twitching and cancer" with cancer).
+  const conceptEntry = (found.find((x) => !BUILT_IN.has(x.entry.facet) && !relatedOnly(x)) ?? (drug || first("area") ? undefined : found.find((x) => relatedOnly(x))))?.entry;
   const measureScope = vocab.scopes.find((sc) => Object.keys(f.measures ?? {}).some((k) => sc.facets.includes(k)));
   const named = scopeOf(vocab, diseaseEntry ?? conceptEntry)?.area;
   // A condition is more specific than an area word: "cancer pain" searches pain relief and offers cancer on its own, and a
   // second condition from another area ("cholesterol and weight loss") is offered on its own too.
-  const also: Interpretation["also"] = [];
+  const also: Interpretation["also"] = [...dualAlso];
   let areaHit: Found | undefined = first("area");
   if (areaHit && named && areaHit.entry.value !== named) {
     also.push({ label: areaHit.entry.label, query: areaHit.from });
@@ -280,7 +304,16 @@ export function interpret(typed: string, vocab: SearchVocabulary, persona: "care
 
   // Never infer a sub-type from demographics (SRCH-16).
   if (f.disease && !f.biomarker && f.ancestry) notes.push("Some genetic sub-types are more common in some populations, but we did not assume one from ancestry. Add a test result to narrow the results.");
-  return { facets: f, text: raw, corrections: fixed.corrections, intent, chips, prompts: promptsFor(f, vocab), notes, also, unrecognized, goal, notices: noticesFor(raw, f, vocab) };
+  return { facets: f, text: raw, corrections: fixed.corrections, intent, chips, prompts: promptsFor(f, vocab), notes, also, symptomAlso, unrecognized, goal, notices: noticesFor(raw, f, vocab) };
+}
+
+// A search that names symptoms and nothing from the hierarchy, so the symptoms set its area (design 5.4, SRCH-33): results
+// are about the conditions where they can occur, never matched to them.
+export function symptomOnly(f: QueryFacets, vocab: SearchVocabulary): boolean {
+  const keys = Object.keys(f.concepts ?? {});
+  if (f.disease || f.drug || !keys.length || !keys.every((k) => vocab.facets[k]?.related_only)) return false;
+  const areas = vocab.entries.filter((e) => f.concepts?.[e.facet] === e.value).flatMap((e) => e.scopes.map((s) => vocab.scopes.find((sc) => sc.id === s)?.area));
+  return !!f.area && areas.includes(f.area);
 }
 
 // A notice applies when the search is in its scope's area (or names no area) and uses one of its terms, or states an
@@ -330,7 +363,7 @@ export function promptsFor(f: QueryFacets, vocab: SearchVocabulary): Prompt[] {
   const of = (facet: VocabularyEntry["facet"]) => vocab.entries.filter((e) => e.facet === facet && (!scope || e.scopes.includes(scope.id)));
   if (has("histology") && !f.histology && !f.biomarker) prompts.push({ facet: "histology", question: "Do you know the type?", options: of("histology").map(option) });
   if (has("biomarker") && !f.biomarker) {
-    prompts.push({ facet: "biomarker", question: "Has the tumor been tested for genetic changes?", options: of("biomarker").filter((e) => !e.broader).map(option) });
+    prompts.push({ facet: "biomarker", question: scope?.biomarker_question ?? "Has the tumor been tested for genetic changes?", options: of("biomarker").filter((e) => !e.broader).map(option) });
   }
   for (const key of scope?.facets ?? []) {
     const ask = vocab.facets[key]?.prompt;

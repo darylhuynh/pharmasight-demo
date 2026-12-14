@@ -254,14 +254,17 @@ export interface ScopeInfo {
   name: string;
   area: string;
   facets: string[];
+  // A scope's own wording for the sub-type question when its sub-types are not tumor tests (ALS: a SOD1 gene change).
+  biomarker_question?: string;
 }
 
 export interface SearchVocabulary {
   generated_at: string;
   scopes: ScopeInfo[];
   // Facets the scopes declare: how search labels, weighs, and asks about them. "measure" facets are numbers the searcher
-  // states (BMI 32), named by "terms" and plausible within "plausible".
-  facets: Record<string, { kind: "concept" | "measure"; label: string; weight: number; prompt: string | null; unit?: string; terms?: string[]; plausible?: [number, number] }>;
+  // states (BMI 32), named by "terms" and plausible within "plausible". "related_only" facets (symptoms) relate a search
+  // to an area without matching content (design 11.13).
+  facets: Record<string, { kind: "concept" | "measure"; label: string; weight: number; prompt: string | null; unit?: string; terms?: string[]; plausible?: [number, number]; related_only?: boolean }>;
   line_keys: string[];
   entries: VocabularyEntry[];
   // Search notices a scope shows when a search uses one of its terms or states an age under under_age (design 11.8).
