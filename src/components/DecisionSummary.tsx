@@ -2,8 +2,9 @@ import { useState } from "react";
 import { ChevronDown, ChevronUp, Pencil } from "lucide-react";
 import { useData } from "../lib/data";
 import { parseTemplate } from "../lib/claims";
-import { treatmentStory, usePatients, type PatientRecord } from "../lib/patients";
+import { isArchived, treatmentStory, usePatients, type PatientRecord } from "../lib/patients";
 import type { DecisionNotes, Treatment } from "../lib/types";
+import { ReadOnly } from "./Archived";
 import { TemplateText } from "./evidence";
 import { cx, useToast } from "./ui";
 
@@ -162,9 +163,13 @@ export function DecisionSummary({ rec, index, draft, cited = false, compact = fa
             How this draft was made {how ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </button>
         )}
-        <button onClick={startEdit} className={cx("inline-flex items-center gap-1 font-semibold text-brand-700 hover:underline dark:text-brand-300")}>
-          <Pencil className="h-3 w-3" /> {own ? "Edit" : "Write it in your words"}
-        </button>
+        {isArchived(rec) ? (
+          <ReadOnly what="Can't edit" />
+        ) : (
+          <button onClick={startEdit} className={cx("inline-flex items-center gap-1 font-semibold text-brand-700 hover:underline dark:text-brand-300")}>
+            <Pencil className="h-3 w-3" /> {own ? "Edit" : "Write it in your words"}
+          </button>
+        )}
       </div>
       {how && own < 4 && <Inputs rec={rec} index={index} cited={cited} />}
     </div>

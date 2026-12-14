@@ -57,7 +57,7 @@ function medianFor(r: Review | undefined, goal: "control" | "survival", claims: 
 }
 
 // Placeholder until GAP-73 collects and verifies a source: figures the product owner entered from search results
-// (Dec 2026) for untreated advanced NSCLC, not ALK-specific. Shown only labeled "Not verified".
+// (Dec 2026) for untreated advanced NSCLC, not ALK-specific. Always shown with a "Not verified" label.
 const UNTREATED_NSCLC = { medianLow: 5, medianHigh: 7, fiveYear: "under 2 to 3%" };
 const advancedNsclc = (rec: PatientRecord) =>
   /iv|metastatic|advanced/i.test(valueOf(rec, "stage") ?? "") && /non-small|nsclc|adenocarcinoma|squamous/i.test(valueOf(rec, "histology") ?? "");
@@ -115,7 +115,7 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
 
       <div className="mt-4 space-y-3">
         {baseline && (
-          <>
+          <div>
             <ChartRow
               label="Without treatment"
               sub={`median ${baseline.medianLow}–${baseline.medianHigh} mo`}
@@ -126,26 +126,38 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
                 </>
               }
             />
-            <p className="mt-0.5 pl-[7.5rem] text-[11px] leading-snug text-slate-500 sm:pl-[9rem]">
-              Untreated advanced NSCLC, not ALK-specific: half of people lived {baseline.medianLow} to {baseline.medianHigh} months; {baseline.fiveYear} alive at five years.
-            </p>
-          </>
+            <MedianNote
+              main={
+                <span>
+                  <NotVerified /> Untreated advanced NSCLC, not ALK-specific: half of people lived {baseline.medianLow} to {baseline.medianHigh} months; {baseline.fiveYear} alive at five years.
+                </span>
+              }
+            />
+          </div>
         )}
-        <ChartRow
+        <div>
+          <ChartRow
           label="Diagnosis with treatment"
-          sub={died || !deceased ? short(total) + (deceased ? "" : ", ongoing") : `at least ${short(total)}`}
-          title={`${monthLabel(dx)} to ${died ? monthLabel(died) : deceased ? "the last date in the record" : "today"}`}
-          bar={<div className={cx("absolute inset-y-0 left-0 rounded-full bg-slate-700 dark:bg-slate-300", !deceased && "bg-gradient-to-r from-slate-700 to-slate-400")} style={{ width: pct(total) }} />}
-          median={os && <MedianLine from="0%" to={pct(rows[0].s + os.months)} left={pct(rows[0].s)} />}
-        />
-        {os && (
-          <MedianNote at={pct(rows[0].s + os.months)}>
-            <span title={`${os.value} months`}>Median survival in {os.trial}: {medianShort(os)}</span>
-            <Cite id={os.claim} />
-            {os.later && <span className="text-slate-400"> · published {os.later}, after {lines[0].display.split(" (")[0].toLowerCase()} was started</span>}
-            {os.different && <Different reasons={os.different} />}
-          </MedianNote>
-        )}
+            sub={died || !deceased ? short(total) + (deceased ? "" : ", ongoing") : `at least ${short(total)}`}
+            title={`${monthLabel(dx)} to ${died ? monthLabel(died) : deceased ? "the last date in the record" : "today"}`}
+            bar={<div className={cx("absolute inset-y-0 left-0 rounded-full bg-slate-700 dark:bg-slate-300", !deceased && "bg-gradient-to-r from-slate-700 to-slate-400")} style={{ width: pct(total) }} />}
+            median={os && <MedianLine from="0%" to={pct(rows[0].s + os.months)} left={pct(rows[0].s)} />}
+          />
+          {os && (
+            <MedianNote
+              at={pct(rows[0].s + os.months)}
+              main={<MedianValue label={`Median survival in ${os.trial}`} m={os} />}
+              extra={
+                (os.later || os.different) && (
+                  <>
+                    {os.later && <span className="text-slate-400">Published {os.later}, after {lines[0].display.split(" (")[0].toLowerCase()} was started</span>}
+                    {os.different && <Different reasons={os.different} />}
+                  </>
+                )
+              }
+            />
+          )}
+        </div>
         {rows.map((r) => (
           <div key={r.i}>
             <ChartRow
@@ -156,20 +168,16 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
               median={r.pfs && <MedianLine left={pct(r.s)} to={pct(r.s + r.pfs.months)} />}
             />
             {r.pfs ? (
-              <MedianNote at={pct(r.s + r.pfs.months)}>
-                <span title={`${r.pfs.value} months`}>Median before the cancer grew in {r.pfs.trial}: {medianShort(r.pfs)}</span>
-                <Cite id={r.pfs.claim} />
-                {r.pfs.different && <Different reasons={r.pfs.different} />}
-              </MedianNote>
+              <MedianNote at={pct(r.s + r.pfs.months)} main={<MedianValue label={`Median before the cancer grew in ${r.pfs.trial}`} m={r.pfs} />} extra={r.pfs.different && <Different reasons={r.pfs.different} />} />
             ) : (
-              <p className="mt-0.5 pl-[7.5rem] text-[11px] text-slate-400 sm:pl-[9rem]">No trial median for this use in the review.</p>
+              <MedianNote main={<span className="text-slate-400">No trial median for this use in the review.</span>} />
             )}
           </div>
         ))}
-        <div className="relative ml-[7.5rem] h-4 border-t border-line sm:ml-[9rem] dark:border-slate-700">
+        <div data-axis className="relative ml-[7.5rem] h-4 border-t border-line sm:ml-[9rem] dark:border-slate-700">
           <span className="absolute left-0 top-0.5 text-[10px] font-medium text-slate-500">{monthLabel(dx)}</span>
           {years.map((y, k) =>
-            y * 12 - start < domain * 0.08 ? null : (
+            y * 12 - start < domain * 0.12 ? null : (
               <span key={y} className={cx("absolute top-0.5 -translate-x-1/2 text-[10px] tabular-nums text-slate-400", ((k % 2 === 1 && years.length > 5) || y * 12 - start < domain * 0.18) && "hidden sm:inline")} style={{ left: pct(y * 12 - start) }}>
                 {y}
               </span>
@@ -184,7 +192,7 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
         </span>
         {baseline && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-5 rounded-full bg-slate-300 dark:bg-slate-600" /> Without treatment (range)
+            <span className="h-2 w-5 rounded-full bg-slate-300 dark:bg-slate-600" /> Without treatment (range, not verified)
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
@@ -207,7 +215,7 @@ function ChartRow({ label, sub, title, bar, median }: { label: string; sub: stri
         <div className="text-[11px] tabular-nums text-slate-500">{sub}</div>
       </div>
       <div className="mt-0.5 flex-1">
-        <div className="relative h-3 rounded-full bg-slate-100 dark:bg-slate-800" title={title}>
+        <div data-track className="relative h-3 rounded-full bg-slate-100 dark:bg-slate-800" title={title}>
           {bar}
         </div>
         <div className="relative mt-1 h-2">{median}</div>
@@ -227,15 +235,39 @@ function MedianLine({ left, to }: { left: string; to: string; from?: string }) {
 }
 
 function Different({ reasons }: { reasons: string[] }) {
-  return <span className="ml-1 rounded bg-amber-50 px-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Different patients: {reasons.join(", ")}</span>;
+  return <span className="rounded bg-amber-50 px-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Different patients: {reasons.join(", ")}</span>;
 }
 
-// The note under a row, aligned toward its marker but kept inside the chart.
-function MedianNote({ at, children }: { at: string; children: React.ReactNode }) {
+function NotVerified() {
   return (
-    <div className="relative mt-0.5 ml-[7.5rem] sm:ml-[9rem]">
-      <p className="text-[11px] leading-snug text-slate-500 sm:pl-[min(var(--at),45%)]" style={{ "--at": at } as React.CSSProperties}>
-        {children}
+    <span className="mr-0.5 rounded bg-amber-50 px-1 font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" title="Placeholder figures entered by hand, not yet from a collected and verified source.">
+      Not verified
+    </span>
+  );
+}
+
+// "Name: value [n]", kept together so the value never wraps away from its name.
+function MedianValue({ label, m }: { label: string; m: Median }) {
+  return (
+    <span>
+      {label}:{" "}
+      <span className="whitespace-nowrap" title={`${m.value} months`}>
+        {medianShort(m)}
+        <Cite id={m.claim} />
+      </span>
+    </span>
+  );
+}
+
+// The note under a row, across the full width of the bar column. A caret under the marker ties it to the marker; the
+// flag or "published" note stays on the same line when it fits and moves to its own line when it doesn't.
+function MedianNote({ at, main, extra }: { at?: string; main: React.ReactNode; extra?: React.ReactNode }) {
+  return (
+    <div data-note className="relative ml-[7.5rem] sm:ml-[9rem]">
+      {at && <span aria-hidden className="absolute -top-1 h-0 w-0 -translate-x-1/2 border-x-4 border-b-4 border-x-transparent border-b-slate-400 dark:border-b-slate-500" style={{ left: `clamp(4px, ${at}, calc(100% - 4px))` }} />}
+      <p className="flex flex-wrap items-baseline gap-x-1.5 pt-1.5 text-[11px] leading-snug text-slate-500">
+        {main}
+        {extra && <span className="inline-flex flex-wrap items-baseline gap-x-1.5">{extra}</span>}
       </p>
     </div>
   );

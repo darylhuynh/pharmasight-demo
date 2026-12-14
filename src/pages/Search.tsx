@@ -4,7 +4,7 @@ import { BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ChevronUp
 import { useData } from "../lib/data";
 import { compareHref, namedFirst } from "../lib/compare";
 import { usePrefs } from "../lib/prefs";
-import { decisionPoints, profileSearch, usePatients, type FacetSource } from "../lib/patients";
+import { decisionPoints, isArchived, profileSearch, usePatients, type FacetSource } from "../lib/patients";
 import { chipsFromFacets, coverageOf, interpret, promptsFor, type Chip } from "../lib/interpret";
 import { conceptLabel, FACET_LABEL, type Confidence, type FacetKey, type QueryFacets } from "../lib/match";
 import { runSearch, sameRelevance, type Result } from "../lib/search";
@@ -20,6 +20,8 @@ import { SearchWithin } from "../components/SearchWithin";
 import { SideEffectsBadge } from "../components/SideEffects";
 import { drugSideEffects, trialSideEffects } from "../lib/sideEffects";
 
+// Picking this in "Search for" opens the archived patients' group, which stays collapsed until asked for.
+const SHOW_ARCHIVED = "__show-archived";
 const TABS = [
   { id: "all", label: "All", types: [] as string[] },
   { id: "treatment", label: "Treatments", types: ["treatment", "fda-approved", "supportive-care", "local-treatment"] },
@@ -667,11 +669,13 @@ function SortMenu({ value, onChange }: { value: SortKey; onChange: (v: SortKey) 
 }
 
 export function SearchPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const nav = useNavigate();
   const data = useData();
   const prefs = usePrefs();
   const { get, patients } = usePatients();
+  const archived = patients.filter(isArchived);
+  const [showArchived, setShowArchived] = useState(false);
   const toast = useToast();
   const q = params.get("q") ?? "";
   const pid = params.get("patient");
@@ -718,7 +722,17 @@ export function SearchPage() {
   }, [profile, overrideFacets, base, otherArea]);
   const [facets, setFacets] = useState<QueryFacets>(initial);
   const [edited, setEdited] = useState(false);
-  const [tab, setTab] = useState("all");
+  // The tab lives in the URL (&tab=trial) so it survives applying a patient, changing the decision point, and reloads.
+  // Without one, a trials question opens Trials and anything else opens All.
+  const tabParam = params.get("tab");
+  const tab = TABS.some((t) => t.id === tabParam) ? tabParam! : base?.intent === "trials" ? "trial" : "all";
+  const setTab = (t: string) =>
+    setParams((p) => {
+      p.set("tab", t);
+      return p;
+    });
+  // Carried into searches this page starts, so the reader stays on the tab they were viewing.
+  const keepTab = tabParam || tab !== "all" ? `&tab=${tab}` : "";
   const [sort, setSort] = useState<SortKey>("best");
   const [showCapped, setShowCapped] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
@@ -731,7 +745,6 @@ export function SearchPage() {
     setFilters({});
     setSort("best");
     setSafetyOff(false);
-    setTab(base?.intent === "trials" ? "trial" : "all");
   }, [initial, base]);
   useEffect(() => {
     if (rec) prefs.logVaultRead(`Search using ${rec.patient.nickname}'s details`);
@@ -753,7 +766,7 @@ export function SearchPage() {
   const applyOverride = (e: FormEvent) => {
     e.preventDefault();
     if (!rec) return;
-    nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}`);
+    nav(`/search?patient=${rec.id}&dp=${dp}${overrideDraft.trim() ? `&add=${encodeURIComponent(overrideDraft.trim())}` : ""}${keepTab}`);
   };
   const list = useMemo(() => {
     let rs = applyFilters(outcome.results, filters, tab, data.trials, data.feed.generated_at);
@@ -824,7 +837,7 @@ export function SearchPage() {
                 {dps.length > 1 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {dps.map((r) => (
-                      <button key={r.id} onClick={() => nav(`/search?patient=${rec.id}&dp=${r.id}`)} title={r.title} className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", dp === r.id ? "bg-brand-600 text-white" : "bg-white text-slate-600 dark:bg-slate-800")}>
+                      <button key={r.id} onClick={() => nav(`/search?patient=${rec.id}&dp=${r.id}${keepTab}`)} title={r.title} className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", dp === r.id ? "bg-brand-600 text-white" : "bg-white text-slate-600 dark:bg-slate-800")}>
                         {r.date ? `${r.title} · ${monthLabel(r.date)}` : r.title}
                       </button>
                     ))}
@@ -856,13 +869,33 @@ export function SearchPage() {
               {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />} {isSaved ? "Saved" : "Save search"}
             </button>
             {patients.length > 0 && (
-              <select value={rec?.id ?? ""} onChange={(e) => nav(e.target.value ? `/search?patient=${e.target.value}${q ? `&add=${encodeURIComponent(q)}` : ""}` : `/search?q=${encodeURIComponent(override || q || "ALK-positive NSCLC")}`)} className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Search for">
+              <select
+                value={rec?.id ?? ""}
+                onChange={(e) => {
+                  if (e.target.value === SHOW_ARCHIVED) return setShowArchived(true);
+                  nav(e.target.value ? `/search?patient=${e.target.value}${q ? `&add=${encodeURIComponent(q)}` : ""}${keepTab}` : `/search?q=${encodeURIComponent(override || q || "ALK-positive NSCLC")}${keepTab}`);
+                }}
+                className="rounded-full border border-line bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                aria-label="Search for"
+              >
                 <option value="">General search</option>
-                {patients.map((p) => (
+                {patients.filter((p) => !isArchived(p)).map((p) => (
                   <option key={p.id} value={p.id}>
                     For {p.patient.nickname}
                   </option>
                 ))}
+                {archived.length > 0 &&
+                  (showArchived || (rec && isArchived(rec)) ? (
+                    <optgroup label="Archived">
+                      {archived.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          For {p.patient.nickname} (archived)
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : (
+                    <option value={SHOW_ARCHIVED}>Show archived ({archived.length})…</option>
+                  ))}
               </select>
             )}
           </div>
@@ -886,7 +919,7 @@ export function SearchPage() {
               <input id="override" value={overrideDraft} onChange={(e) => setOverrideDraft(e.target.value)} placeholder="For example: HER2 mutation, no brain metastases, trials only" className="min-w-0 flex-1 rounded-full border border-line bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900" />
               <button className="btn-primary">Update</button>
               {override && (
-                <button type="button" onClick={() => nav(`/search?patient=${rec.id}&dp=${dp}`)} className="btn-ghost">
+                <button type="button" onClick={() => nav(`/search?patient=${rec.id}&dp=${dp}${keepTab}`)} className="btn-ghost">
                   Reset
                 </button>
               )}

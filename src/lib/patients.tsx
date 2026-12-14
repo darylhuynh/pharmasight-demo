@@ -14,6 +14,9 @@ const KEY = "pharmasight-poc-patients-v3";
 const SEEDED_KEY = "pharmasight-poc-seeded-v1";
 export const PATIENT_LIMIT = 5;
 
+// An archived record is kept for history: read-only, listed apart, and not counted toward the limit.
+export const isArchived = (rec: PatientRecord) => !!rec.patient.archived_at;
+
 type Group = { section: "core" | "oncology"; group: string; label: string };
 export const GROUPS: Group[] = [
   { section: "core", group: "demographics", label: "About" },
@@ -109,12 +112,16 @@ export function blankPatient(nickname: string): PatientRecord {
 
 interface Store {
   patients: PatientRecord[];
+  /** Patients that are not archived; these count toward PATIENT_LIMIT. */
+  active: PatientRecord[];
   ready: boolean;
   need: () => void;
   get: (id: string) => PatientRecord | undefined;
   save: (rec: PatientRecord, detail?: string) => void;
   add: (rec: PatientRecord) => void;
   remove: (id: string) => void;
+  archive: (id: string) => void;
+  unarchive: (id: string) => void;
   restoreMom: () => void;
   restore: (id: string) => void;
   isSeed: (id: string) => boolean;
@@ -183,8 +190,26 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
   const save = useCallback((rec: PatientRecord, detail = "Details updated") => {
     const now = new Date().toISOString();
     const next = { ...rec, patient: { ...rec.patient, updated_at: now.slice(0, 10) }, audit_log: [...rec.audit_log, { at: now, actor: "Irene Au", action: "patient.updated", detail }] };
-    setPatients((ps) => (ps ?? base()).map((p) => (p.id === rec.id ? next : p)));
+    setPatients((ps) => (ps ?? base()).map((p) => (p.id === rec.id && !isArchived(p) ? next : p)));
   }, [base]);
+  const setArchived = useCallback((id: string, archived: boolean) => {
+    const now = new Date().toISOString();
+    setPatients((ps) => {
+      const all = ps ?? base();
+      if (!archived && all.filter((p) => !isArchived(p)).length >= PATIENT_LIMIT) return all;
+      return all.map((p) =>
+        p.id !== id || isArchived(p) === archived
+          ? p
+          : {
+              ...p,
+              patient: { ...p.patient, archived_at: archived ? now.slice(0, 10) : null, updated_at: now.slice(0, 10) },
+              audit_log: [...p.audit_log, { at: now, actor: "Irene Au", action: archived ? "patient.archived" : "patient.restored", detail: archived ? "Archived: record is read-only" : "Restored from the archive" }],
+            },
+      );
+    });
+  }, [base]);
+  const archive = useCallback((id: string) => setArchived(id, true), [setArchived]);
+  const unarchive = useCallback((id: string) => setArchived(id, false), [setArchived]);
   const add = useCallback((rec: PatientRecord) => setPatients((ps) => [...(ps ?? base()), rec]), [base]);
   const remove = useCallback((id: string) => setPatients((ps) => (ps ?? base()).filter((p) => p.id !== id)), [base]);
   const restore = useCallback((id: string) => {
@@ -194,9 +219,10 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
   const restoreMom = useCallback(() => restore("mom"), [restore]);
   const isSeed = useCallback((id: string) => !!seeds?.some((s) => s.id === id), [seeds]);
   const reset = useCallback(() => seeds && setPatients(seeds.map((s) => structuredClone(s))), [seeds]);
+  const active = useMemo(() => list.filter((p) => !isArchived(p)), [list]);
 
   return (
-    <Ctx.Provider value={{ patients: list, ready: patients !== null || !!seeds, need, get, save, add, remove, restoreMom, restore, isSeed, reset }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ patients: list, active, ready: patients !== null || !!seeds, need, get, save, add, remove, archive, unarchive, restoreMom, restore, isSeed, reset }}>{children}</Ctx.Provider>
   );
 }
 

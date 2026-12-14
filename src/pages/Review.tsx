@@ -5,7 +5,7 @@ import { useData, useLoaded } from "../lib/data";
 import { usePrefs, type ViewMode } from "../lib/prefs";
 import { CitationScope, dayLabel, fmtValue, monthLabel, parseTemplate, pick, trimZeros } from "../lib/claims";
 import { evaluate } from "../lib/eligibility";
-import { allFields, field, fieldName, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
+import { allFields, field, fieldName, isArchived, isMissing, searchFacets, usePatients, type PatientRecord } from "../lib/patients";
 import { MATCH_LABEL, recordChecks, type RecordCheckRow } from "../lib/recordChecks";
 import { DecisionSummary, draftFor, useTreatmentNotes } from "../components/DecisionSummary";
 import { chipsFromFacets } from "../lib/interpret";
@@ -13,6 +13,7 @@ import type { Claim, EvidencePanel, LabelCondition, ResultHistory, Review, Revie
 import { Main, SideCard } from "../components/Shell";
 import { Cite, References, TemplateText } from "../components/evidence";
 import { Aid, Badge, cx, Disclaimer, Notice, Segmented, useToast } from "../components/ui";
+import { ArchivedNotice, ReadOnly } from "../components/Archived";
 import { outcomeName } from "./Drug";
 import { NotFound } from "./NotFound";
 
@@ -814,6 +815,16 @@ function FamilyNotes({ rec, index }: { rec: PatientRecord; index: number }) {
   const toast = useToast();
   const [text, setText] = useState(notes.lookback ?? "");
   const [editing, setEditing] = useState(!notes.lookback);
+  if (isArchived(rec))
+    return (
+      <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Your notes</h2>
+          <ReadOnly />
+        </div>
+        {notes.lookback ? <p className="mt-2 whitespace-pre-line rounded-lg bg-soft p-3 text-sm dark:bg-slate-900">{notes.lookback}</p> : <p className="mt-2 text-sm text-slate-500">No notes were written before {rec.patient.nickname} was archived.</p>}
+      </section>
+    );
   return (
     <section className="mt-4 rounded-xl border border-line p-4 dark:border-slate-800">
       <h2 className="text-base font-semibold">Your notes</h2>
@@ -955,6 +966,11 @@ export function ReviewPage() {
         <Link to={`/patients/${rec.id}`} className="inline-flex items-center gap-1 text-xs text-slate-500 hover:underline">
           <ArrowLeft className="h-3 w-3" /> {name}
         </Link>
+        {isArchived(rec) && (
+          <div className="mt-2">
+            <ArchivedNotice rec={rec} restore={false} />
+          </div>
+        )}
         <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
           <div>
             <div className="text-xs text-slate-500">
@@ -1046,10 +1062,15 @@ export function ReviewPage() {
                     <>
                       {name}'s record: {row.input.name} ={" "}
                       <span className="font-medium text-slate-700 dark:text-slate-300">{row.input.value ?? "Not recorded"}</span>
-                      {row.input.value && ` (${row.input.status})`} ·{" "}
-                      <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                        {row.input.value ? "Change" : "Add"}
-                      </Link>
+                      {row.input.value && ` (${row.input.status})`}
+                      {!isArchived(rec) && (
+                        <>
+                          {" · "}
+                          <Link to={`/patients/${rec.id}/edit`} className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                            {row.input.value ? "Change" : "Add"}
+                          </Link>
+                        </>
+                      )}
                     </>
                   ) : (
                     <>Checked against the trial's entry rules using {name}'s record.</>
@@ -1151,9 +1172,15 @@ export function ReviewPage() {
                     </li>
                   ))}
                 </ul>
-                <Link to={`/patients/${rec.id}/edit`} className="btn-outline mt-3">
-                  Add these details
-                </Link>
+                {isArchived(rec) ? (
+                  <p className="mt-3">
+                    <ReadOnly what="Can't add details" />
+                  </p>
+                ) : (
+                  <Link to={`/patients/${rec.id}/edit`} className="btn-outline mt-3">
+                    Add these details
+                  </Link>
+                )}
               </>
             )}
           </>

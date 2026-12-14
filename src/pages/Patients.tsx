@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, Rotat
 import { useData, useLoaded } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
-import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isArchived, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
 import type { Treatment, VaultField } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
@@ -13,6 +13,7 @@ import { DecisionSummary, draftFor } from "../components/DecisionSummary";
 import { CourseChart } from "../components/CourseChart";
 import { notRecordedCount, recordChecks } from "../lib/recordChecks";
 import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
+import { ArchiveButton, ArchivedNotice, ReadOnly, RestoreButton } from "../components/Archived";
 import { NotFound } from "./NotFound";
 
 const CHOICES: Record<string, string[]> = {
@@ -85,8 +86,9 @@ function initials(name: string) {
 /* ---------- list ---------- */
 
 export function PatientsPage() {
-  const { patients, reset } = usePatients();
+  const { patients, active, reset } = usePatients();
   const toast = useToast();
+  const archived = patients.filter(isArchived);
   return (
     <Main
       right={
@@ -94,7 +96,7 @@ export function PatientsPage() {
           <SideCard title="About virtual patients">
             <p>Create a private profile for someone you care for. Pharmasight uses it to find matching evidence and explain past decisions.</p>
             <p className="mt-2 text-xs text-slate-500">
-              Profiles keep only a nickname, birth year, country, and month-and-year dates. Only you can see them. You can add up to {PATIENT_LIMIT}.
+              Profiles keep only a nickname, birth year, country, and month-and-year dates. Only you can see them. You can add up to {PATIENT_LIMIT}; archived patients don't count.
             </p>
           </SideCard>
           <Disclaimer />
@@ -103,53 +105,29 @@ export function PatientsPage() {
     >
       <div className="flex items-center justify-between px-3">
         <h1 className="text-lg font-bold">My patients</h1>
-        <Link to="/patients/new" className={cx("btn-primary", patients.length >= PATIENT_LIMIT && "pointer-events-none opacity-50")}>
+        <Link to="/patients/new" className={cx("btn-primary", active.length >= PATIENT_LIMIT && "pointer-events-none opacity-50")}>
           <Plus className="h-4 w-4" /> Add a patient
         </Link>
       </div>
       <div className="mt-2">
-        {patients.map((p) => {
-          const c = completeness(p);
-          return (
-            <PostCard
-              key={p.id}
-              avatar={<Avatar label={initials(p.patient.nickname)} tone={p.patient.status === "deceased" ? "violet" : "brand"} />}
-              meta={
-                <>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">{p.patient.relationship || "Virtual patient"}</span>
-                  <Dot />
-                  <span>updated {p.patient.updated_at}</span>
-                </>
-              }
-              title={p.patient.nickname}
-              href={`/patients/${p.id}`}
-              flairs={
-                <>
-                  <Badge tone={p.patient.status === "deceased" ? "violet" : "emerald"}>{p.patient.status === "deceased" ? "In memory" : "Living"}</Badge>
-                  <Badge>{summaryLine(p)}</Badge>
-                  <Badge>{p.oncology.treatments.length} treatments</Badge>
-                </>
-              }
-              actions={
-                <>
-                  <Link to={`/patients/${p.id}/edit`} className="action">
-                    <Pencil className="h-3.5 w-3.5" /> Edit details
-                  </Link>
-                  <Link to={`/search?patient=${p.id}`} className="action">
-                    <Search className="h-3.5 w-3.5" /> Search for {p.patient.nickname}
-                  </Link>
-                  <span className="ml-auto flex items-center gap-2 text-xs text-slate-500">
-                    <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                      <span className="block h-full bg-brand-500" style={{ width: `${c.pct}%` }} />
-                    </span>
-                    {c.done} of {c.total} details
-                  </span>
-                </>
-              }
-            />
-          );
-        })}
+        {active.map((p) => (
+          <PatientCard key={p.id} p={p} />
+        ))}
+        {!active.length && <p className="px-3 py-4 text-sm text-slate-500">No patients yet.</p>}
       </div>
+      {archived.length > 0 && (
+        <details data-archived-list className="group mt-4 rounded-xl border border-line dark:border-slate-800">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-semibold">
+            <ChevronRight className="h-4 w-4 transition group-open:rotate-90" /> Archived ({archived.length})
+            <span className="font-normal text-slate-500">Read-only records kept for history</span>
+          </summary>
+          <div className="border-t border-line dark:border-slate-800">
+            {archived.map((p) => (
+              <PatientCard key={p.id} p={p} />
+            ))}
+          </div>
+        </details>
+      )}
       <button
         onClick={() => {
           reset();
@@ -160,6 +138,53 @@ export function PatientsPage() {
         <RotateCcw className="h-3 w-3" /> Reset demo patients
       </button>
     </Main>
+  );
+}
+
+function PatientCard({ p }: { p: PatientRecord }) {
+  const c = completeness(p);
+  const archived = isArchived(p);
+  return (
+    <PostCard
+      avatar={<Avatar label={initials(p.patient.nickname)} tone={archived ? "slate" : p.patient.status === "deceased" ? "violet" : "brand"} />}
+      meta={
+        <>
+          <span className="font-semibold text-slate-800 dark:text-slate-200">{p.patient.relationship || "Virtual patient"}</span>
+          <Dot />
+          <span>{archived ? `archived ${p.patient.archived_at}` : `updated ${p.patient.updated_at}`}</span>
+        </>
+      }
+      title={p.patient.nickname}
+      href={`/patients/${p.id}`}
+      flairs={
+        <>
+          {archived && <Badge>Archived</Badge>}
+          <Badge tone={p.patient.status === "deceased" ? "violet" : "emerald"}>{p.patient.status === "deceased" ? "In memory" : "Living"}</Badge>
+          <Badge>{summaryLine(p)}</Badge>
+          <Badge>{p.oncology.treatments.length} treatments</Badge>
+        </>
+      }
+      actions={
+        <>
+          {archived ? (
+            <RestoreButton rec={p} className="action" />
+          ) : (
+            <Link to={`/patients/${p.id}/edit`} className="action">
+              <Pencil className="h-3.5 w-3.5" /> Edit details
+            </Link>
+          )}
+          <Link to={`/search?patient=${p.id}`} className="action">
+            <Search className="h-3.5 w-3.5" /> Search for {p.patient.nickname}
+          </Link>
+          <span className="ml-auto flex items-center gap-2 text-xs text-slate-500">
+            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+              <span className="block h-full bg-brand-500" style={{ width: `${c.pct}%` }} />
+            </span>
+            {c.done} of {c.total} details
+          </span>
+        </>
+      }
+    />
   );
 }
 
@@ -333,13 +358,13 @@ function updateField(rec: PatientRecord, key: string, next: VaultField): Patient
 const STEPS = ["Who", "About", "Diagnosis", "Tests", "Treatments"];
 
 export function NewPatientPage() {
-  const { patients, add } = usePatients();
+  const { active, add } = usePatients();
   const nav = useNavigate();
   const toast = useToast();
   const [step, setStep] = useState(0);
   const [rec, setRec] = useState<PatientRecord>(() => blankPatient(""));
   const keysFor: Record<number, string[]> = { 1: ["birth_year", "sex", "race", "ancestry", "country"], 2: ["site", "histology", "stage", "diagnosis_date"], 3: ["alk", "other_drivers", "her2_mutation", "her2_ihc", "pdl1"] };
-  const full = patients.length >= PATIENT_LIMIT;
+  const full = active.length >= PATIENT_LIMIT;
   const canNext = step !== 0 || rec.patient.nickname.trim().length > 0;
   const create = () => {
     const final = { ...rec, patient: { ...rec.patient, review_mode: rec.patient.status === "deceased" ? "retrospective" : "current" }, audit_log: [{ ...rec.audit_log[0], detail: `Virtual patient '${rec.patient.nickname}'` }] };
@@ -359,7 +384,7 @@ export function NewPatientPage() {
       <p className="text-sm text-slate-500">Everything except a nickname is optional. You can add or change details later.</p>
       {full && (
         <div className="mt-3">
-          <Notice tone="amber" title="Limit reached.">You can keep up to {PATIENT_LIMIT} virtual patients. Remove one to add another.</Notice>
+          <Notice tone="amber" title="Limit reached.">You can keep up to {PATIENT_LIMIT} virtual patients. Archive or remove one to add another.</Notice>
         </div>
       )}
       <ol className="mt-5 flex gap-1">
@@ -455,9 +480,13 @@ function DetailList({ rec }: { rec: PatientRecord }) {
           <section key={label}>
             <div className="mb-1 flex items-center justify-between">
               <h2 className="text-base font-semibold">{label}</h2>
-              <Link to={`/patients/${rec.id}/edit#${sectionId(label)}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                Edit
-              </Link>
+              {isArchived(rec) ? (
+                <ReadOnly />
+              ) : (
+                <Link to={`/patients/${rec.id}/edit#${sectionId(label)}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  Edit
+                </Link>
+              )}
             </div>
             {fs.map((f, i) => {
               const v = f.value ?? f.result;
@@ -502,6 +531,7 @@ export function PatientPage() {
   const c = completeness(rec);
   const memorial = rec.patient.status === "deceased";
   const by = valueOf(rec, "birth_year");
+  const archived = isArchived(rec);
 
   return (
     <CitationScope>
@@ -509,12 +539,19 @@ export function PatientPage() {
         tone="dark"
         icon={<UserRound className="h-9 w-9" />}
         title={rec.patient.nickname}
-        subtitle={[rec.patient.relationship, summaryLine(rec), memorial ? "In memory" : null].filter(Boolean).join(" · ")}
+        subtitle={[rec.patient.relationship, summaryLine(rec), memorial ? "In memory" : null, archived ? "Archived" : null].filter(Boolean).join(" · ")}
         actions={
           <>
-            <Link to={`/patients/${rec.id}/edit`} className="btn-outline">
-              <Pencil className="h-4 w-4" /> Edit details
-            </Link>
+            {archived ? (
+              <RestoreButton rec={rec} />
+            ) : (
+              <>
+                <Link to={`/patients/${rec.id}/edit`} className="btn-outline">
+                  <Pencil className="h-4 w-4" /> Edit details
+                </Link>
+                <ArchiveButton rec={rec} />
+              </>
+            )}
             <Link to={`/search?patient=${rec.id}`} className="btn-primary">
               <Search className="h-4 w-4" /> Search for {rec.patient.nickname}
             </Link>
@@ -558,9 +595,11 @@ export function PatientPage() {
               <p className="mt-1.5 text-xs">
                 {c.done} of {c.total} details recorded. More details make matches more specific.
               </p>
-              <Link to={`/patients/${rec.id}/edit`} className="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                Add details →
-              </Link>
+              {!archived && (
+                <Link to={`/patients/${rec.id}/edit`} className="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                  Add details →
+                </Link>
+              )}
             </SideCard>
             {memorial && (
               <SideCard title="Support">
@@ -573,6 +612,7 @@ export function PatientPage() {
           </>
         }
       >
+        <ArchivedNotice rec={rec} restore={false} />
         {tab === "overview" && (
           <div className="space-y-4">
             {memorial && (
@@ -661,9 +701,13 @@ export function PatientPage() {
                   )}
                 </div>
                 <StatusPill status={f.status} />
-                <Link to={`/patients/${rec.id}/edit#${sectionId(GROUPS.find((g) => groupFields(rec, g).includes(f))?.label ?? "")}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
-                  Add
-                </Link>
+                {archived ? (
+                  <ReadOnly what="Can't add" />
+                ) : (
+                  <Link to={`/patients/${rec.id}/edit#${sectionId(GROUPS.find((g) => groupFields(rec, g).includes(f))?.label ?? "")}`} className="text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                    Add
+                  </Link>
+                )}
               </div>
             ))}
           </div>
@@ -739,6 +783,23 @@ export function EditPatientPage() {
   }, []);
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(rec), [draft, rec]);
   if (!rec || !draft) return <NotFound />;
+  if (isArchived(rec))
+    return (
+      <Main>
+        <Link to={`/patients/${rec.id}`} className="inline-flex items-center gap-1 text-xs text-slate-500 hover:underline">
+          <ArrowLeft className="h-3 w-3" /> {rec.patient.nickname}
+        </Link>
+        <h1 className="mt-1 mb-3 text-xl font-bold">{rec.patient.nickname}'s details can't be changed</h1>
+        <ArchivedNotice rec={rec} restore={false} />
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          To make changes, restore {rec.patient.nickname} from{" "}
+          <Link to={`/patients/${rec.id}`} className="link">
+            the patient page
+          </Link>
+          .
+        </p>
+      </Main>
+    );
   const setPatient = (patch: Partial<PatientRecord["patient"]>) => setDraft({ ...draft, patient: { ...draft.patient, ...patch } });
   const input = "w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
   const changed = () => {
