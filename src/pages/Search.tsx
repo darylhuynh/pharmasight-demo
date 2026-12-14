@@ -933,7 +933,7 @@ export function SearchPage() {
   // "exact" turns off typo correction when the searcher asks for the words as typed.
   const exact = params.get("exact") === "1";
   const base = useMemo(() => (rec ? null : interpret(q, data.vocabulary, "caregiver", !exact)), [q, rec, data.vocabulary, exact]);
-  const profile = useMemo(() => (rec ? profileSearch(rec, dp) : null), [rec, dp]);
+  const profile = useMemo(() => (rec ? profileSearch(rec, dp, data.vocabulary) : null), [rec, dp, data.vocabulary]);
   // The user's own words win over the profile; only details they actually typed are applied.
   const overrideFacets = useMemo<QueryFacets>(() => {
     if (!override) return {};
@@ -1013,6 +1013,13 @@ export function SearchPage() {
   // A search that names symptoms and nothing from the hierarchy (design 5.4): results are about the conditions where the
   // symptoms can occur, never matched to them.
   const symptomOnly = isSymptomOnly(facets, data.vocabulary);
+  // A patient search reaches an area from the record's symptoms (no typed words), so the symptom scope's notice is
+  // shown from the facets: the scope's notices whose terms name the symptom searched.
+  const symptomNotices = useMemo(() => {
+    if (!symptomOnly) return [];
+    const said = data.vocabulary.entries.filter((e) => facets.concepts?.[e.facet] === e.value && data.vocabulary.facets[e.facet]?.related_only);
+    return data.vocabulary.notices.filter((n) => said.some((e) => e.scopes.includes(n.scope ?? "") && n.terms.some((t) => e.synonyms.includes(t.toLowerCase())))).map((n) => n.id);
+  }, [symptomOnly, facets.concepts, data.vocabulary]);
   const relatedConditions = useMemo(() => {
     if (!symptomOnly) return [];
     const scopes = new Set(data.vocabulary.entries.filter((e) => facets.concepts?.[e.facet] === e.value && data.vocabulary.facets[e.facet]?.related_only).flatMap((e) => e.scopes));
@@ -1049,8 +1056,9 @@ export function SearchPage() {
   // Demo of paid trial matching (design 10): in a patient search, the most relevant open trial at or above the sponsor
   // threshold whose entry rules the record meets or doesn't contradict takes the one sponsored slot. Contradicting means
   // a registered age or sex limit or a facet the search rules out, or a tested entry criterion the record does not meet.
-  // Only for someone who could still join: a living patient, not archived, at the current decision point.
-  const canSponsor = !!rec && rec.patient.status !== "deceased" && !isArchived(rec) && dp === dps[dps.length - 1]?.id;
+  // Only for someone who could still join: a living patient, not archived, at the current decision point. Never for a
+  // search from symptoms alone, which relates results to an area without matching them (SRCH-33).
+  const canSponsor = !!rec && rec.patient.status !== "deceased" && !isArchived(rec) && dp === dps[dps.length - 1]?.id && !symptomOnly;
   const testedCriteria = useMemo(() => {
     const by: Record<string, string[]> = {};
     for (const c of Object.values(data.claims)) if (c.trial && c.test) (by[c.trial] ??= []).push(c.id);
@@ -1284,7 +1292,7 @@ export function SearchPage() {
           <SortMenu value={sort} onChange={setSort} />
         </div>
         {coverage.partial && <p className="mt-2 px-3 text-xs text-slate-500">{coverage.partial}</p>}
-        {(base?.notices ?? []).map((id) => {
+        {(base?.notices ?? symptomNotices).map((id) => {
           const n = data.vocabulary.notices.find((x) => x.id === id);
           return n ? (
             <div key={id} className="mx-3 mt-3">
@@ -1307,7 +1315,8 @@ export function SearchPage() {
             ))}
             .
             <span className="mt-0.5 block text-xs text-slate-500">
-              {relatedConditions.length === 1 ? "The only one" : "The ones"} Pharmasight has collected so far. The results below are information about {relatedConditions.length === 1 ? "it" : "them"}; they are not matched to your symptoms.
+              {relatedConditions.length === 1 ? "The only one" : "The ones"} Pharmasight has collected so far. The results below are information about {relatedConditions.length === 1 ? "it" : "them"}; they are not matched to {rec ? `${rec.patient.nickname}'s` : "your"} symptoms.
+              {rec && ` They come from the symptoms recorded for ${rec.patient.nickname}, not from a diagnosis; only a doctor can diagnose.`}
             </span>
           </div>
         )}

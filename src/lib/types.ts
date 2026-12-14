@@ -481,10 +481,13 @@ export interface Treatment {
 
 export interface Vault {
   tenant: { id: string; type: string; owner_display: string; isolation: string; key_ref: string; consent: { recorded_at: string; policy_version: string; statement: string }; virtual_patient_limit: number };
-  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; date_of_death?: string | null; date_of_death_status?: string; date_of_death_note?: string; archived_at?: string | null; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
+  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; date_of_death?: string | null; date_of_death_status?: string; date_of_death_note?: string; remission_status?: string | null; remission_date?: string | null; remission_date_status?: string; archived_at?: string | null; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
   core: Record<string, VaultField[]>;
+  // Details that are not oncology-specific (design 9.x): inherited risk and precautions, symptoms, and test findings
+  // recorded as findings, not a diagnosis. Older saved copies have no such section.
+  general?: { risk?: VaultField[]; symptoms?: VaultField[]; findings?: VaultField[] };
   oncology: { diagnosis: VaultField[]; biomarkers: VaultField[]; metastatic_sites: VaultField[]; treatments: Treatment[]; adverse_events: VaultField[]; care_context: VaultField[] };
-  decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet: string; chosen_drug: string; facets: string[]; story?: Review["story"] }[];
+  decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet?: string; chosen_drug: string; facets: string[]; story?: Review["story"] }[];
   audit_log: { at: string; actor: string; action: string; detail: string }[];
 }
 
@@ -656,6 +659,20 @@ export interface Review {
   framing: string;
 }
 
+export interface CourseBaseline {
+  id: string;
+  // Record details that must all match: site and histology from the diagnosis, stage, and a positive biomarker.
+  when: { site?: string; histology?: string; stage?: string; biomarker?: string };
+  // "rate": a share alive at a time point (claim item "at", in "at_unit"); "median": a median in months.
+  kind: "rate" | "median";
+  claim: string;
+  value: string;
+  at?: string;
+  at_unit?: "months" | "years";
+  label: string;
+  note: string;
+}
+
 export interface AppData {
   claims: Record<string, Claim>;
   claimList: Claim[];
@@ -681,6 +698,8 @@ export interface AppData {
     learning_aids: Record<string, { term: string; text: string }>;
     built_at: string;
     last_decision: { patient: string; id: string; title: string; drug: string; date_label: string; href: string };
+    // Course-of-illness baselines by disease and stage (design 9.3): every number a claim, the population in the note.
+    course_baselines: CourseBaseline[];
   };
   // Seed records (the reference case and synthetic test records) and the reviews generated for each, keyed by record id.
   vault: SeedPatient[];

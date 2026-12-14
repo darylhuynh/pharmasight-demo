@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, Rotat
 import { useData, useLoaded } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
-import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, isArchived, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, hasDiagnosis, isArchived, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
 import type { Treatment, VaultField } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
@@ -69,6 +69,7 @@ const SECTIONS = [...new Set(GROUPS.map((g) => g.label))];
 const sectionId = (label: string) => label.toLowerCase().replace(/[^a-z]+/g, "-");
 
 function summaryLine(rec: PatientRecord): string {
+  if (!hasDiagnosis(rec)) return groupFields(rec, { section: "general", group: "symptoms", label: "" }).some((f) => !isMissing(f)) ? "Symptoms and findings, no diagnosis" : "Diagnosis not entered yet";
   const parts = [valueOf(rec, "alk") && /positive/i.test(valueOf(rec, "alk")!) ? "ALK-positive" : null, valueOf(rec, "histology")?.replace(/ \(.*\)/, "") ?? valueOf(rec, "site")].filter(Boolean);
   return parts.length ? parts.join(" ") : "Diagnosis not entered yet";
 }
@@ -161,7 +162,8 @@ function PatientCard({ p }: { p: PatientRecord }) {
           {archived && <Badge>Archived</Badge>}
           <Badge tone={p.patient.status === "deceased" ? "violet" : "emerald"}>{p.patient.status === "deceased" ? "In memory" : "Living"}</Badge>
           <Badge>{summaryLine(p)}</Badge>
-          <Badge>{p.oncology.treatments.length} treatments</Badge>
+          {p.patient.remission_date && <Badge tone="emerald">In remission</Badge>}
+          {(p.oncology.treatments.length > 0 || hasDiagnosis(p)) && <Badge>{p.oncology.treatments.length} treatments</Badge>}
         </>
       }
       actions={
@@ -468,13 +470,43 @@ export function NewPatientPage() {
 
 /* ---------- patient page ---------- */
 
+// Symptoms and test findings, recorded as such (design 9.x): never a diagnosis, and the page says so.
+function SymptomsPanel({ rec }: { rec: PatientRecord }) {
+  const list = (group: string) => groupFields(rec, { section: "general", group, label: "" }).filter((f) => !isMissing(f));
+  const rows = (fs: VaultField[]) => (
+    <ul className="mt-1 space-y-1">
+      {fs.map((f, i) => (
+        <li key={i} className="text-sm">
+          <span className="font-medium">{fieldName(f)}</span>
+          {f.value && <span className="text-slate-600 dark:text-slate-400">: {f.value}</span>}
+          {f.timepoint && <span className="text-xs text-slate-500"> · {f.timepoint}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+  const findings = list("findings");
+  return (
+    <section data-symptoms className="rounded-xl border border-line p-4 dark:border-slate-800">
+      <h2 className="text-base font-semibold">Symptoms and findings</h2>
+      <p className="text-xs text-slate-500">As recorded. {hasDiagnosis(rec) ? "" : "No diagnosis is recorded; only a doctor can diagnose."}</p>
+      {rows(list("symptoms"))}
+      {findings.length > 0 && (
+        <>
+          <h3 className="mt-3 text-sm font-semibold">Test findings</h3>
+          {rows(findings)}
+        </>
+      )}
+    </section>
+  );
+}
+
 
 type PTab = "overview" | "details" | "missing" | "privacy";
 
 function DetailList({ rec }: { rec: PatientRecord }) {
   return (
     <div className="space-y-5">
-      {SECTIONS.map((label) => {
+      {SECTIONS.filter((label) => GROUPS.some((g) => g.label === label && groupFields(rec, g).length)).map((label) => {
         const fs = GROUPS.filter((g) => g.label === label).flatMap((g) => groupFields(rec, g));
         return (
           <section key={label}>
@@ -578,8 +610,10 @@ export function PatientPage() {
                   ["Born", by],
                   ["Sex", valueOf(rec, "sex")],
                   ["Ancestry", valueOf(rec, "ancestry") ?? valueOf(rec, "race")],
-                  ["Diagnosed", valueOf(rec, "diagnosis_date") ? monthLabel(valueOf(rec, "diagnosis_date")) : null],
-                  ["ALK", valueOf(rec, "alk")],
+                  ...(hasDiagnosis(rec) ? [["Diagnosed", valueOf(rec, "diagnosis_date") ? monthLabel(valueOf(rec, "diagnosis_date")) : null]] : [["Diagnosis", "None recorded"]]),
+                  ...(field(rec, "alk") ? [["ALK", valueOf(rec, "alk")]] : []),
+                  ...(field(rec, "brca") ? [["BRCA", valueOf(rec, "brca")?.replace(/^positive:\s*/i, "")]] : []),
+                  ...(rec.patient.remission_date ? [["Remission", `since ${monthLabel(rec.patient.remission_date)}`]] : []),
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2">
                     <dt className="text-slate-500">{k}</dt>
@@ -622,8 +656,23 @@ export function PatientPage() {
               </div>
             )}
             <CourseChart rec={rec} reviews={rec.hasReviews ? reviews : undefined} />
+            {groupFields(rec, { section: "general", group: "symptoms", label: "" }).some((f) => !isMissing(f)) && <SymptomsPanel rec={rec} />}
+            {!hasDiagnosis(rec) && !rec.oncology.treatments.length ? (
+              <div className="px-3">
+                <Link to={`/search?patient=${rec.id}`} className="btn-primary">
+                  <Search className="h-4 w-4" /> Search with {rec.patient.nickname}'s symptoms
+                </Link>
+                <p className="mt-2 text-xs text-slate-500">No treatments are recorded, so there are no decision points to review.</p>
+              </div>
+            ) : (
+              <>
             <h2 className="px-3 text-base font-semibold">Decision points</h2>
             {dps.length === 0 && <p className="px-3 text-sm text-slate-500">Add treatments to see decision points.</p>}
+            {!rec.hasReviews && rec.oncology.treatments.length > 0 && (
+              <p data-no-reviews className="px-3 text-xs text-slate-500">
+                Decision-point reviews are generated for non-small cell lung cancer so far. Each decision point here links to the evidence at that time instead.
+              </p>
+            )}
             <div>
               {dps.map((d) => {
                 const t = rec.oncology.treatments.find((x) => x.decision_point === d.id);
@@ -681,6 +730,8 @@ export function PatientPage() {
                 );
               })}
             </div>
+              </>
+            )}
           </div>
         )}
         {tab === "details" && <DetailList rec={rec} />}
@@ -875,10 +926,22 @@ export function EditPatientPage() {
                 </span>
               </label>
             )}
+            {draft.patient.status === "living" && hasDiagnosis(draft) && (
+              <label className="text-xs text-slate-500">
+                Remission (month it was recorded)
+                <span className="mt-1 flex gap-2">
+                  <input type="month" value={draft.patient.remission_date ?? ""} onChange={(e) => setPatient({ remission_date: e.target.value || null, remission_status: e.target.value ? draft.patient.remission_status || "In remission" : null })} className={input} aria-label="Remission since" />
+                  <select value={draft.patient.remission_date_status ?? "recorded"} onChange={(e) => setPatient({ remission_date_status: e.target.value })} className={input} aria-label="How sure is the remission date">
+                    <option value="recorded">Recorded</option>
+                    <option value="approximate">Approximate</option>
+                  </select>
+                </span>
+              </label>
+            )}
           </div>
         </Section>
 
-        {SECTIONS.map((label) => (
+        {SECTIONS.filter((label) => GROUPS.some((g) => g.label === label && groupFields(draft, g).length)).map((label) => (
           <Section key={label} id={sectionId(label)} title={label}>
             {GROUPS.filter((g) => g.label === label)
               .flatMap((g) => groupFields(draft, g))

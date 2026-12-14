@@ -1,8 +1,8 @@
 import { useData } from "../lib/data";
 import { monthLabel, pick, trimZeros } from "../lib/claims";
 import { valueOf, type PatientRecord } from "../lib/patients";
-import type { Review, ReviewResult } from "../lib/types";
-import { Cite } from "./evidence";
+import type { CourseBaseline, Review, ReviewResult } from "../lib/types";
+import { Cite, TemplateText } from "./evidence";
 import { cx } from "./ui";
 
 // Months since year 0 for a "YYYY-MM" record date.
@@ -56,18 +56,54 @@ function medianFor(r: Review | undefined, goal: "control" | "survival", claims: 
   };
 }
 
-// Placeholder until GAP-73 collects and verifies a source: figures the product owner entered from search results
-// (Dec 2026) for untreated advanced NSCLC, not ALK-specific. Always shown with a "Not verified" label.
-const UNTREATED_NSCLC = { medianLow: 5, medianHigh: 7, fiveYear: "under 2 to 3%" };
-const advancedNsclc = (rec: PatientRecord) =>
-  /iv|metastatic|advanced/i.test(valueOf(rec, "stage") ?? "") && /non-small|nsclc|adenocarcinoma|squamous/i.test(valueOf(rec, "histology") ?? "");
+// Stage at diagnosis as SEER's summary stages read it: distant, regional, or localized ("locally advanced" is regional).
+function stageOf(stage: string): string {
+  if (/\biv\b|metastatic|distant/i.test(stage)) return "metastatic";
+  if (/regional|lymph node|locally advanced|stage ii|stage iii/i.test(stage)) return "regional";
+  if (/localized|stage i\b|stage 1\b/i.test(stage)) return "localized";
+  return /advanced/i.test(stage) ? "metastatic" : "";
+}
+
+// Record details a population baseline can require (design 9.3): site and histology from the diagnosis, stage at
+// diagnosis, and the biomarkers recorded positive.
+function traits(rec: PatientRecord) {
+  const site = (valueOf(rec, "site") ?? "").toLowerCase();
+  const hist = valueOf(rec, "histology") ?? "";
+  return {
+    site: /lung|bronch/.test(site) ? "lung" : /breast/.test(site) ? "breast" : site,
+    histology: /non-small|nsclc/i.test(hist) || (/lung/.test(site) && /adenocarcinoma|squamous/i.test(hist)) ? "nsclc" : hist.toLowerCase(),
+    stage: stageOf(valueOf(rec, "stage") ?? ""),
+    biomarkers: rec.oncology.biomarkers.filter((b) => /^positive/i.test(b.result ?? "")).map((b) => b.key),
+  };
+}
+
+interface Baseline extends CourseBaseline {
+  months: number;
+  shown: string;
+}
+
+// The collected baselines whose details all match the record, each with its time point in months read from its claim.
+function baselinesFor(rec: PatientRecord, all: CourseBaseline[], claims: ReturnType<typeof useData>["claims"]): Baseline[] {
+  const t = traits(rec);
+  return all.flatMap((b) => {
+    const w = b.when;
+    if ((w.site && w.site !== t.site) || (w.histology && w.histology !== t.histology) || (w.stage && w.stage !== t.stage) || (w.biomarker && !t.biomarkers.includes(w.biomarker))) return [];
+    const c = claims[b.claim];
+    if (!c) return [];
+    const value = Number(pick(c, b.value).value);
+    const at = b.kind === "rate" ? Number(pick(c, b.at!).value) * (b.at_unit === "years" ? 12 : 1) : value;
+    if (!Number.isFinite(value) || !Number.isFinite(at)) return [];
+    const when = b.at_unit === "years" ? `${pick(c, b.at!).value} yr` : `${trimZeros(pick(c, b.at ?? b.value).value)} mo`;
+    return [{ ...b, months: at, shown: b.kind === "rate" ? `${trimZeros(pick(c, b.value).value)}% at ${when}` : `median ${trimZeros(pick(c, b.value).value)} mo` }];
+  });
+}
 
 const LINE_TONES = ["bg-brand-600", "bg-sky-600", "bg-violet-600", "bg-amber-600", "bg-rose-600"];
 
 // Compact course of illness: time from diagnosis and time on each treatment, from the record, against the median its
 // trial reported (half of people reached it). Built only from the record and the review's cited results.
 export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { decision_points: Review[] } }) {
-  const { claims } = useData();
+  const { claims, app } = useData();
   const dx = valueOf(rec, "diagnosis_date");
   const lines = rec.oncology.treatments.filter((t) => t.start);
   if (!dx || !lines.length) return null;
@@ -77,6 +113,8 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
   const start = ym(dx);
   const end = died ? ym(died) : deceased ? Math.max(...lines.map((t) => ym(t.stop ?? t.start!))) : thisMonth();
   const total = end - start;
+  // Remission recorded on the record (a living patient), as months from diagnosis.
+  const remission = !deceased && rec.patient.remission_date ? ym(rec.patient.remission_date) - start : null;
   const rows = lines.map((t, i) => {
     const s = ym(t.start!) - start;
     const stop = t.stop ? ym(t.stop) - start : deceased ? total : thisMonth() - start;
@@ -84,8 +122,8 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
     return { t, i, s, len: Math.max(0, stop - s), ongoing: !t.stop && !deceased, pfs: medianFor(review, "control", claims) };
   });
   const os = medianFor(reviews?.decision_points.find((d) => d.id === lines[0].decision_point), "survival", claims);
-  const baseline = advancedNsclc(rec) ? UNTREATED_NSCLC : null;
-  const domain = Math.max(total, os ? rows[0].s + os.months : 0, ...rows.map((r) => (r.pfs ? r.s + r.pfs.months : 0)), 12) * 1.04;
+  const baselines = baselinesFor(rec, app.course_baselines ?? [], claims);
+  const domain = Math.max(total, os ? rows[0].s + os.months : 0, ...rows.map((r) => (r.pfs ? r.s + r.pfs.months : 0)), ...baselines.map((b) => b.months), 12) * 1.04;
   const pct = (m: number) => `${Math.min(100, (m / domain) * 100)}%`;
   const firstYear = Math.floor(start / 12) + 1;
   const years = Array.from({ length: Math.floor((start + domain) / 12) - firstYear + 1 }, (_, k) => firstYear + k).filter((y) => y * 12 - start <= domain);
@@ -100,7 +138,7 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
           ? died
             ? `${name} lived about ${duration(total)} after diagnosis in ${monthLabel(dx)}${approx ? " (approximate dates)" : ""}.`
             : `${name} lived at least ${duration(total)} after diagnosis in ${monthLabel(dx)}; the record has no date of death.`
-          : `${name} has lived ${duration(total)} since diagnosis in ${monthLabel(dx)}${approx ? " (approximate dates)" : ""}.`}{" "}
+          : `${name} has lived ${duration(total)} since diagnosis in ${monthLabel(dx)}${approx ? " (approximate dates)" : ""}${remission !== null ? `, and has been in remission since ${monthLabel(rec.patient.remission_date!)}` : ""}.`}{" "}
         {first.t.display.split(" (")[0]} was taken for {first.ongoing ? "" : "about "}
         {duration(first.len)}
         {first.ongoing ? " so far" : first.t.stop_reason ? ` until ${first.t.stop_reason.charAt(0).toLowerCase()}${first.t.stop_reason.slice(1).split(";")[0].replace(/\.$/, "")}` : ""}
@@ -114,34 +152,36 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
       </p>
 
       <div className="mt-4 space-y-3">
-        {baseline && (
-          <div>
+        {baselines.map((b) => (
+          <div key={b.id} data-baseline={b.id}>
             <ChartRow
-              label="Without treatment"
-              sub={`median ${baseline.medianLow}–${baseline.medianHigh} mo`}
-              bar={
-                <>
-                  <div className="absolute inset-y-0 left-0 rounded-l-full bg-slate-300 dark:bg-slate-600" style={{ width: pct(baseline.medianLow) }} />
-                  <div className="absolute inset-y-0 rounded-r-full bg-[repeating-linear-gradient(135deg,var(--color-slate-300)_0_3px,transparent_3px_6px)] dark:bg-[repeating-linear-gradient(135deg,var(--color-slate-600)_0_3px,transparent_3px_6px)]" style={{ left: pct(baseline.medianLow), width: pct(baseline.medianHigh - baseline.medianLow) }} />
-                </>
-              }
+              label={b.label}
+              sub={b.shown}
+              bar={<div className="absolute inset-y-0 left-0 rounded-full bg-slate-200 dark:bg-slate-700" style={{ width: pct(b.months) }} />}
+              median={b.kind === "rate" ? <RateMarker to={pct(b.months)} /> : <MedianLine left="0%" to={pct(b.months)} />}
             />
             <MedianNote
+              at={pct(b.months)}
               main={
                 <span>
-                  <NotVerified /> Untreated advanced NSCLC, not ALK-specific: half of people lived {baseline.medianLow} to {baseline.medianHigh} months; {baseline.fiveYear} alive at five years.
+                  <TemplateText t={b.note} citeOnce />
                 </span>
               }
             />
           </div>
-        )}
+        ))}
         <div>
           <ChartRow
           label="Diagnosis with treatment"
             sub={died || !deceased ? short(total) + (deceased ? "" : ", ongoing") : `at least ${short(total)}`}
             title={`${monthLabel(dx)} to ${died ? monthLabel(died) : deceased ? "the last date in the record" : "today"}`}
             bar={<div className={cx("absolute inset-y-0 left-0 rounded-full bg-slate-700 dark:bg-slate-300", !deceased && "bg-gradient-to-r from-slate-700 to-slate-400")} style={{ width: pct(total) }} />}
-            median={os && <MedianLine from="0%" to={pct(rows[0].s + os.months)} left={pct(rows[0].s)} />}
+            median={
+              <>
+                {os && <MedianLine from="0%" to={pct(rows[0].s + os.months)} left={pct(rows[0].s)} />}
+                {remission !== null && <div data-remission className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded bg-emerald-600" style={{ left: pct(remission) }} title="Remission recorded" />}
+              </>
+            }
           />
           {os && (
             <MedianNote
@@ -154,6 +194,17 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
                     {os.different && <Different reasons={os.different} />}
                   </>
                 )
+              }
+            />
+          )}
+          {remission !== null && (
+            <MedianNote
+              at={pct(remission)}
+              main={
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  {rec.patient.remission_status ?? "In remission"} since {monthLabel(rec.patient.remission_date!)}
+                  {rec.patient.remission_date_status === "approximate" ? " (approximate)" : ""}, as recorded
+                </span>
               }
             />
           )}
@@ -170,7 +221,7 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
             {r.pfs ? (
               <MedianNote at={pct(r.s + r.pfs.months)} main={<MedianValue label={`Median before the cancer grew in ${r.pfs.trial}`} m={r.pfs} />} extra={r.pfs.different && <Different reasons={r.pfs.different} />} />
             ) : (
-              <MedianNote main={<span className="text-slate-400">No trial median for this use in the review.</span>} />
+              <MedianNote main={<span className="text-slate-400">{reviews ? "No trial median for this use in the review." : "No review for this record, so no trial median is shown."}</span>} />
             )}
           </div>
         ))}
@@ -190,9 +241,10 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-5 rounded-full bg-slate-700 dark:bg-slate-300" /> Time in {name}'s record
         </span>
-        {baseline && (
+        {baselines.some((b) => b.kind === "rate") && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-5 rounded-full bg-slate-300 dark:bg-slate-600" /> Without treatment (range, not verified)
+            <span className="w-5 border-t-2 border-dotted border-slate-400" />
+            <span className="h-2 w-2 rounded-full border-2 border-slate-500 bg-white dark:bg-slate-900" /> Population figure: the share alive at that time
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
@@ -201,7 +253,8 @@ export function CourseChart({ rec, reviews }: { rec: PatientRecord; reviews?: { 
         </span>
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-        Trial medians describe groups of people, not what any one person could expect, and come from different trials.{baseline ? "" : " Survival without treatment is not shown: no source for it has been collected."}
+        Trial medians and population figures describe groups of people, not what any one person could expect, and come from different sources.
+        {baselines.length ? "" : " No population figures are shown: none has been collected for this disease and stage."}
       </p>
     </section>
   );
@@ -234,16 +287,18 @@ function MedianLine({ left, to }: { left: string; to: string; from?: string }) {
   );
 }
 
-function Different({ reasons }: { reasons: string[] }) {
-  return <span className="rounded bg-amber-50 px-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Different patients: {reasons.join(", ")}</span>;
+// A population figure on its own lane: a dotted line from diagnosis to the time point, ending in an open circle.
+function RateMarker({ to }: { to: string }) {
+  return (
+    <>
+      <div className="absolute left-0 top-1/2 -translate-y-1/2 border-t-2 border-dotted border-slate-400 dark:border-slate-500" style={{ width: to }} />
+      <div className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-slate-500 bg-white dark:border-slate-300 dark:bg-slate-900" style={{ left: to }} />
+    </>
+  );
 }
 
-function NotVerified() {
-  return (
-    <span className="mr-0.5 rounded bg-amber-50 px-1 font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" title="Placeholder figures entered by hand, not yet from a collected and verified source.">
-      Not verified
-    </span>
-  );
+function Different({ reasons }: { reasons: string[] }) {
+  return <span className="rounded bg-amber-50 px-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Different patients: {reasons.join(", ")}</span>;
 }
 
 // "Name: value [n]", kept together so the value never wraps away from its name.
