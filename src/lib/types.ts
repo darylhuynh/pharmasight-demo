@@ -481,7 +481,8 @@ export interface Treatment {
 
 export interface Vault {
   tenant: { id: string; type: string; owner_display: string; isolation: string; key_ref: string; consent: { recorded_at: string; policy_version: string; statement: string }; virtual_patient_limit: number };
-  patient: { id: string; nickname: string; relationship: string; is_teaching_case: boolean; synthetic?: boolean; status: string; date_of_death?: string | null; date_of_death_status?: string; date_of_death_note?: string; remission_status?: string | null; remission_date?: string | null; remission_date_status?: string; archived_at?: string | null; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
+  // renamed_from: a seed's earlier name and relationship, so saved copies still showing them take the new ones.
+  patient: { id: string; nickname: string; relationship: string; renamed_from?: { nickname: string; relationship: string }; is_teaching_case: boolean; synthetic?: boolean; status: string; date_of_death?: string | null; date_of_death_status?: string; date_of_death_note?: string; remission_status?: string | null; remission_date?: string | null; remission_date_status?: string; archived_at?: string | null; review_mode: string; dates_confidence: string; created_at: string; updated_at: string };
   core: Record<string, VaultField[]>;
   // Details that are not oncology-specific (design 9.x): inherited risk and precautions, symptoms, and test findings
   // recorded as findings, not a diagnosis. Older saved copies have no such section.

@@ -69,6 +69,9 @@ const LINE: Record<string, string> = { "first-line": "as a first treatment", "af
 // Lower-case a label's first letter unless its first word is a name or acronym ("GLP-1", "Bardet-Biedl", "ALS").
 const inText = (l: string) => (/[A-Z0-9]/.test(l.split(" ")[0].slice(1)) ? l : l.charAt(0).toLowerCase() + l.slice(1));
 
+// A search detail the reader turned off: the chip, where it was in the row, and the values that add it back.
+type OffChip = { chip: Chip; at: number; saved: QueryFacets };
+
 // What the search was read as, or null when it names nothing more specific than an area ("cancer").
 function understood(f: QueryFacets, vocab: SearchVocabulary): string | null {
   const named = (facet: string, value?: string) => {
@@ -989,6 +992,8 @@ export function SearchPage() {
   const [filters, setFilters] = useState<Filters>({});
   const [safetyOff, setSafetyOff] = useState(false);
   const [chipsOpen, setChipsOpen] = useState(false);
+  // Chips the reader turned off, where they were, and the values to add back.
+  const [off, setOff] = useState<OffChip[]>([]);
 
   useEffect(() => {
     setFacets(initial);
@@ -996,6 +1001,7 @@ export function SearchPage() {
     setFilters({});
     setSort("best");
     setSafetyOff(false);
+    setOff([]);
   }, [initial, base]);
   useEffect(() => {
     if (rec) prefs.logVaultRead(`Search using ${rec.patient.nickname}'s details`);
@@ -1089,7 +1095,17 @@ export function SearchPage() {
     if (t !== "trial" && t !== "all") setFilters({ quality: filters.quality, since: filters.since });
   };
 
-  const remove = (f: FacetKey, concept?: string) => {
+  const remove = (c: Chip, at: number) => {
+    const f = c.facet;
+    const concept = c.concept;
+    // The chip stays, turned off, so it can be added back without reapplying the profile.
+    const saved: QueryFacets =
+      concept && f === "measures"
+        ? { measures: { [concept]: facets.measures![concept] } }
+        : concept
+          ? { concepts: { [concept]: facets.concepts![concept] } }
+          : { [f]: facets[f], ...(f === "disease" && facets.histology ? { histology: facets.histology } : {}) };
+    setOff((o) => [...o.filter((x) => !(x.chip.facet === f && x.chip.concept === concept)), { chip: c, at, saved }]);
     const next = { ...facets };
     if (concept && f === "measures") {
       const rest = { ...next.measures };
@@ -1104,7 +1120,18 @@ export function SearchPage() {
     setFacets(next);
     setEdited(true);
   };
+  const addBack = (x: OffChip) => {
+    setFacets({
+      ...facets,
+      ...x.saved,
+      ...(x.saved.concepts ? { concepts: { ...facets.concepts, ...x.saved.concepts } } : {}),
+      ...(x.saved.measures ? { measures: { ...facets.measures, ...x.saved.measures } } : {}),
+    });
+    setOff((o) => o.filter((y) => y !== x));
+    setEdited(true);
+  };
   const add = (f: FacetKey, v: QueryFacets[FacetKey], concept?: string) => {
+    setOff((o) => o.filter((x) => !(x.chip.facet === f && x.chip.concept === concept)));
     if (concept) setFacets({ ...facets, concepts: { ...facets.concepts, [concept]: String(v) } });
     else setFacets({ ...facets, [f]: v, ...(f === "histology" ? { disease: "lung", area: "oncology" } : {}) });
     setEdited(true);
@@ -1240,15 +1267,36 @@ export function SearchPage() {
               </button>
             </span>
           )}
-          {chips.filter((c) => facets[c.facet] !== undefined).map((c) => (
-            <span key={c.facet + c.label} title={c.detail ?? (c.concept ? conceptLabel(c.concept) : FACET_LABEL[c.facet])} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
-              {c.label}
-              {rec && source[c.facet] && <span className="text-[10px] font-semibold uppercase opacity-70">{source[c.facet] === "you" ? "you added" : source[c.facet] === "inferred" ? "inferred, counts less" : "recorded"}</span>}
-              <button onClick={() => remove(c.facet, c.concept)} aria-label={`Remove ${c.label}`} className="rounded-full hover:bg-brand-100">
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+          {(() => {
+            const on = chips.filter((c) => facets[c.facet] !== undefined);
+            // Turned-off chips stay where they were, unless the same detail is on again.
+            const shown: { chip: Chip; x?: OffChip }[] = on.map((chip) => ({ chip }));
+            for (const x of [...off].sort((a, b) => a.at - b.at))
+              if (!on.some((c) => c.facet === x.chip.facet && c.concept === x.chip.concept)) shown.splice(Math.min(x.at, shown.length), 0, { chip: x.chip, x });
+            return shown.map(({ chip: c, x }, i) =>
+              x ? (
+                <button
+                  key={`off-${c.facet}-${c.label}`}
+                  data-off-chip
+                  onClick={() => addBack(x)}
+                  aria-label={`Add back ${c.label}`}
+                  title="Turned off for this search. Select to add it back."
+                  className="chip border-dashed border-slate-300 bg-white text-slate-400 hover:border-brand-300 hover:text-brand-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-500"
+                >
+                  <span className="line-through decoration-slate-300">{c.label}</span>
+                  <Plus className="h-3 w-3" />
+                </button>
+              ) : (
+                <span key={c.facet + c.label} title={c.detail ?? (c.concept ? conceptLabel(c.concept) : FACET_LABEL[c.facet])} className={cx("chip", rec && source[c.facet] === "inferred" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100" : "border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/40 dark:text-brand-200")}>
+                  {c.label}
+                  {rec && source[c.facet] && <span className="text-[10px] font-semibold uppercase opacity-70">{source[c.facet] === "you" ? "you added" : source[c.facet] === "inferred" ? "inferred, counts less" : "recorded"}</span>}
+                  <button onClick={() => remove(c, i)} aria-label={`Remove ${c.label}`} className="rounded-full hover:bg-brand-100">
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ),
+            );
+          })()}
         </div>
         {prompts.length > 0 && (
           <div className={cx("mt-1.5 flex-wrap gap-x-4 gap-y-1 px-3 sm:flex", chipsOpen ? "flex" : "hidden")}>

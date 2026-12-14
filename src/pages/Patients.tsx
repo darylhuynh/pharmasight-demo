@@ -171,9 +171,12 @@ function PatientCard({ p }: { p: PatientRecord }) {
           {archived ? (
             <RestoreButton rec={p} className="action" />
           ) : (
-            <Link to={`/patients/${p.id}/edit`} className="action">
-              <Pencil className="h-3.5 w-3.5" /> Edit details
-            </Link>
+            <>
+              <Link to={`/patients/${p.id}/edit`} className="action">
+                <Pencil className="h-3.5 w-3.5" /> Edit details
+              </Link>
+              <ArchiveButton rec={p} className="action" />
+            </>
           )}
           <Link to={`/search?patient=${p.id}`} className="action">
             <Search className="h-3.5 w-3.5" /> Search for {p.patient.nickname}

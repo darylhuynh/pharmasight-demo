@@ -139,7 +139,7 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-// Patients saved in this browser load at once. A first visit seeds the demo records (Mom, and any synthetic test records)
+// Patients saved in this browser load at once. A first visit seeds the demo records
 // from the vault file, which is downloaded only when a page that uses patients asks for it (usePatients), so the home page
 // never fetches the vault. Seeds added to the vault later are offered once to browsers that already have patients.
 export function PatientsProvider({ children }: { children: ReactNode }) {
@@ -177,6 +177,18 @@ export function PatientsProvider({ children }: { children: ReactNode }) {
         if (s.patient.remission_status && p.patient.remission_status === undefined && p.patient.status === s.patient.status)
           next = { ...next, patient: { ...next.patient, remission_status: s.patient.remission_status, remission_date: s.patient.remission_date, remission_date_status: s.patient.remission_date_status } };
         if (s.general && !p.general) next = { ...next, general: structuredClone(s.general) };
+        // A renamed seed: a copy still showing the old seed name or relationship takes the new one; a name the member
+        // chose is kept.
+        const was = s.patient.renamed_from;
+        if (was && (p.patient.nickname === was.nickname || p.patient.relationship === was.relationship))
+          next = {
+            ...next,
+            patient: {
+              ...next.patient,
+              nickname: p.patient.nickname === was.nickname ? s.patient.nickname : p.patient.nickname,
+              relationship: p.patient.relationship === was.relationship ? s.patient.relationship : p.patient.relationship,
+            },
+          };
         return next;
       });
       if (add.length || filled.some((p, i) => p !== patients[i])) setPatients([...filled, ...add]);
