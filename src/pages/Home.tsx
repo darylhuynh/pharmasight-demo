@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, Bookmark, ClipboardList, Scale, Search, Share2, X } from "lucide-react";
+import { Bell, Bookmark, ClipboardList, Plus, Scale, Search, Share2, UserRound, X } from "lucide-react";
 import { useData } from "../lib/data";
 import { savedSearchHref, usePrefs } from "../lib/prefs";
-import { searchFacets, usePatients } from "../lib/patients";
+import { PATIENT_LIMIT, searchFacets, usePatients } from "../lib/patients";
 import { chipsFromFacets } from "../lib/interpret";
 import { dayLabel } from "../lib/claims";
 import { rankFeed, sortFeed, type FeedSort, type Ranked } from "../lib/feed";
@@ -119,6 +119,37 @@ function FeedPost({ row }: { row: Ranked }) {
   );
 }
 
+// One compact row under the search bar: apply any patient's profile to a search in one click (design 5.x, Home). A
+// browser with no saved patients downloads the seed records here once, so a new visitor sees them too.
+function PatientSearchRow() {
+  const store = usePatients({ load: false });
+  const { ready, need, active } = store;
+  useEffect(() => {
+    if (!ready) need();
+  }, [ready, need]);
+  if (!ready) return null;
+  return (
+    <nav data-patient-search aria-label="Search for a patient" className="mx-1 mb-3 flex items-center gap-1.5 overflow-x-auto rounded-xl bg-soft px-3 py-2 scrollbar-thin dark:bg-slate-900">
+      <span className="shrink-0 text-xs font-semibold text-slate-500">Search for:</span>
+      {active.map((p) => (
+        <Link
+          key={p.id}
+          to={`/search?patient=${p.id}`}
+          title={`Search with ${p.patient.nickname}'s profile${p.patient.relationship ? ` (${p.patient.relationship.toLowerCase()})` : ""}`}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-brand-400 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+        >
+          <UserRound className="h-3.5 w-3.5" /> {p.patient.nickname}
+        </Link>
+      ))}
+      {active.length < PATIENT_LIMIT && (
+        <Link to="/patients/new" className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
+          <Plus className="h-3.5 w-3.5" /> {active.length ? "Add" : "Add a patient"}
+        </Link>
+      )}
+    </nav>
+  );
+}
+
 export function HomePage() {
   const { feed, vocabulary } = useData();
   const prefs = usePrefs();
@@ -182,6 +213,7 @@ export function HomePage() {
         </>
       }
     >
+      <PatientSearchRow />
       {!prefs.welcomeDismissed && <FirstVisitCard onDismiss={() => prefs.set("welcomeDismissed", true)} />}
       <div className="flex items-center justify-between px-3 pb-2">
         <div className="flex gap-1">

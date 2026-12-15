@@ -139,9 +139,10 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-// Patients saved in this browser load at once. A first visit seeds the demo records
-// from the vault file, which is downloaded only when a page that uses patients asks for it (usePatients), so the home page
-// never fetches the vault. Seeds added to the vault later are offered once to browsers that already have patients.
+// Patients saved in this browser load at once. A first visit seeds the demo records from the vault file, which is
+// downloaded only when a page that uses patients asks for it (usePatients); the home page asks only when the browser has
+// no saved patients yet, to offer their searches. Seeds added to the vault later are offered once to browsers that
+// already have patients.
 export function PatientsProvider({ children }: { children: ReactNode }) {
   const [wantVault, setWantVault] = useState(false);
   const seed = useLazyData("vault", wantVault);
