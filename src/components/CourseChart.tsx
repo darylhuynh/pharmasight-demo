@@ -1,6 +1,6 @@
 import { useData } from "../lib/data";
 import { monthLabel, pick, trimZeros } from "../lib/claims";
-import { valueOf, type PatientRecord } from "../lib/patients";
+import { diagnosisOf, valueOf, type PatientRecord } from "../lib/patients";
 import type { CourseBaseline, Review, ReviewResult } from "../lib/types";
 import { Cite, TemplateText } from "./evidence";
 import { cx } from "./ui";
@@ -64,16 +64,15 @@ function stageOf(stage: string): string {
   return /advanced/i.test(stage) ? "metastatic" : "";
 }
 
-// Record details a population baseline can require (design 9.3): site and histology from the diagnosis, stage at
-// diagnosis, and the biomarkers recorded positive.
+// Record details a population baseline can require (design 9.3), in the vocabulary's values: the condition (a baseline's
+// "site"), cancer type, stage at diagnosis, and the sub-types the record's results show.
 function traits(rec: PatientRecord) {
-  const site = (valueOf(rec, "site") ?? "").toLowerCase();
-  const hist = valueOf(rec, "histology") ?? "";
+  const dx = diagnosisOf(rec);
   return {
-    site: /lung|bronch/.test(site) ? "lung" : /breast/.test(site) ? "breast" : site,
-    histology: /non-small|nsclc/i.test(hist) || (/lung/.test(site) && /adenocarcinoma|squamous/i.test(hist)) ? "nsclc" : hist.toLowerCase(),
+    site: dx?.condition?.value ?? "",
+    histology: dx?.histology?.value ?? "",
     stage: stageOf(valueOf(rec, "stage") ?? ""),
-    biomarkers: rec.oncology.biomarkers.filter((b) => /^positive/i.test(b.result ?? "")).map((b) => b.key),
+    biomarkers: dx?.subtypes.map((s) => s.entry.value) ?? [],
   };
 }
 

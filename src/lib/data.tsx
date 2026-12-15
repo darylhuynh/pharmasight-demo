@@ -36,7 +36,7 @@ async function loadCore(): Promise<CoreData> {
   const entries = await Promise.all(Object.entries(CORE_FILES).map(async ([key, file]) => [key, await fetchJson(file)] as const));
   const raw = Object.fromEntries(entries) as Record<keyof typeof CORE_FILES, unknown>;
   const claimList = raw.claims as Claim[];
-  setSearchVocabulary((raw.vocabulary as SearchVocabulary).drug_classes, (raw.vocabulary as SearchVocabulary).facets);
+  setSearchVocabulary(raw.vocabulary as SearchVocabulary);
   return {
     ...(raw as unknown as Omit<CoreData, "claims" | "claimList">),
     claimList,

@@ -249,13 +249,36 @@ export interface VocabularyEntry {
   sources: { ncit: string[]; rxnorm: string[] };
 }
 
+export interface RecordFormField {
+  key: string;
+  name: string;
+  kind?: "field" | "test" | "site";
+  group: string;
+  ask?: boolean;
+  choices?: string[];
+}
+
+// How a scope's virtual patients are recorded (design 9.1): see scope_spec.py.
+export interface RecordForm {
+  disease: string;
+  section: "oncology" | "general";
+  site?: string;
+  records_from: string;
+  fields: RecordFormField[];
+  choices?: Record<string, string[]>;
+  subtypes: { value: string; positive?: string[]; negative?: string[]; words?: Record<string, string[]> }[];
+}
+
 export interface ScopeInfo {
   id: string;
   name: string;
   area: string;
   facets: string[];
+  // Decision-point reviews are built for records in this scope.
+  reviews: boolean;
   // A scope's own wording for the sub-type question when its sub-types are not tumor tests (ALS: a SOD1 gene change).
   biomarker_question?: string;
+  record_form?: RecordForm;
 }
 
 export interface SearchVocabulary {
@@ -486,7 +509,7 @@ export interface Vault {
   core: Record<string, VaultField[]>;
   // Details that are not oncology-specific (design 9.x): inherited risk and precautions, symptoms, and test findings
   // recorded as findings, not a diagnosis. Older saved copies have no such section.
-  general?: { risk?: VaultField[]; symptoms?: VaultField[]; findings?: VaultField[] };
+  general?: { risk?: VaultField[]; symptoms?: VaultField[]; findings?: VaultField[]; diagnosis?: VaultField[]; tests?: VaultField[] };
   oncology: { diagnosis: VaultField[]; biomarkers: VaultField[]; metastatic_sites: VaultField[]; treatments: Treatment[]; adverse_events: VaultField[]; care_context: VaultField[] };
   decision_points: { id: string; title: string; summary: string; evidence_date: string; line_facet?: string; chosen_drug: string; facets: string[]; story?: Review["story"] }[];
   audit_log: { at: string; actor: string; action: string; detail: string }[];

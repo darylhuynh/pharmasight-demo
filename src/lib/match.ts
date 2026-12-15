@@ -1,4 +1,4 @@
-import type { AgeFacet, Facets, LineKey, SearchDoc, SexFacet, Tier } from "./types";
+import type { AgeFacet, Facets, LineKey, SearchDoc, SearchVocabulary, SexFacet, Tier } from "./types";
 
 // Design Section 5.4. Deterministic and explainable; in production this runs server-side (SEC-04).
 export interface QueryFacets {
@@ -69,9 +69,13 @@ export interface MatchResult {
 // set once the data has loaded.
 let CLASS_FAMILY: Record<string, string> = {};
 let CONCEPT_FACETS: Record<string, { label: string; weight: number; unit?: string; related_only?: boolean }> = {};
-export function setSearchVocabulary(classes: Record<string, string>, facets: Record<string, { label: string; weight: number; unit?: string; related_only?: boolean }>) {
-  CLASS_FAMILY = Object.fromEntries(Object.entries(classes).map(([k, v]) => [k, v.replace(/\s*\(.*\)$/, "")]));
-  CONCEPT_FACETS = facets;
+let VOCABULARY: SearchVocabulary | null = null;
+// The search vocabulary, set once when the core data loads; patient records read their diagnosis through it.
+export const loadedVocabulary = () => VOCABULARY;
+export function setSearchVocabulary(vocab: SearchVocabulary) {
+  VOCABULARY = vocab;
+  CLASS_FAMILY = Object.fromEntries(Object.entries(vocab.drug_classes).map(([k, v]) => [k, v.replace(/\s*\(.*\)$/, "")]));
+  CONCEPT_FACETS = vocab.facets;
 }
 export const conceptLabel = (key: string) => CONCEPT_FACETS[key]?.label ?? key;
 // Symptoms relate a search to an area and count below every level of the hierarchy (design 4, 11.13).

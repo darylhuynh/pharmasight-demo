@@ -4,8 +4,8 @@ import { ArrowLeft, ArrowRight, ChevronRight, Flower2, Lock, Pencil, Plus, Rotat
 import { useData, useLoaded } from "../lib/data";
 import { usePrefs } from "../lib/prefs";
 import { CitationScope, monthLabel } from "../lib/claims";
-import { allFields, blankPatient, decisionPoints, field, fieldName, GROUPS, groupFields, hasDiagnosis, isArchived, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
-import type { Treatment, VaultField } from "../lib/types";
+import { allFields, applyCondition, blankPatient, conditionChoice, decisionPoints, diagnosisOf, diagnosisWords, field, fieldName, formChoices, GROUPS, groupFields, hasDiagnosis, isArchived, isMissing, PATIENT_LIMIT, usePatients, valueOf, type PatientRecord } from "../lib/patients";
+import type { SearchVocabulary, Treatment, VaultField } from "../lib/types";
 import { Banner, Main, SideCard, TabBar } from "../components/Shell";
 import { Avatar, Dot, PostCard } from "../components/Post";
 import { Cite, References } from "../components/evidence";
@@ -16,6 +16,8 @@ import { Badge, cx, Disclaimer, Notice, useToast } from "../components/ui";
 import { ArchiveButton, ArchivedNotice, ReadOnly, RestoreButton } from "../components/Archived";
 import { NotFound } from "./NotFound";
 
+// Choices for details every record has. A condition's diagnosis and test fields take theirs from its record form
+// (scope_spec.py, design 9.1).
 const CHOICES: Record<string, string[]> = {
   sex: ["Female", "Male"],
   race: ["Asian", "Black or African American", "White", "American Indian or Alaska Native", "Native Hawaiian or Other Pacific Islander", "More than one race"],
@@ -26,18 +28,6 @@ const CHOICES: Record<string, string[]> = {
   ild_history: ["No", "Yes"],
   lvef: ["50% or higher", "40–49%", "Below 40%"],
   blood_type: ["O", "A", "B", "AB"],
-  site: ["Lung", "Breast", "Colon or rectum", "Other"],
-  histology: ["Non-small cell lung cancer (NSCLC)", "Adenocarcinoma (NSCLC)", "Squamous cell (NSCLC)", "Small cell lung cancer (SCLC)"],
-  stage: ["Stage I", "Stage II", "Stage III", "Metastatic (stage IV)"],
-  alk: ["Positive", "Negative", "Not tested"],
-  other_drivers: ["None detected", "EGFR", "ROS1", "BRAF", "KRAS", "MET", "RET", "NTRK", "Not tested"],
-  pdl1: ["Below 1%", "1–49%", "50% or higher", "Not tested"],
-  her2_mutation: ["Detected", "Not detected", "Not tested"],
-  her2_ihc: ["0", "1+", "2+", "3+", "Not tested"],
-  resistance_dp2: ["G1202R", "Other ALK mutation", "None detected", "Not tested"],
-  resistance_dp3: ["Compound ALK mutations", "Bypass alteration", "None detected", "Not tested"],
-  brain_dx: ["No", "Yes"],
-  brain_dp3: ["No", "Yes"],
   palliative_care: ["Not yet", "Yes, involved", "Declined"],
   hospice: ["No", "Yes"],
 };
@@ -67,11 +57,55 @@ export function StatusPill({ status }: { status: string }) {
 
 const SECTIONS = [...new Set(GROUPS.map((g) => g.label))];
 const sectionId = (label: string) => label.toLowerCase().replace(/[^a-z]+/g, "-");
+const lcFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+const listOf = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
+// Symptoms recorded, by name (a record entered as free text keeps them in one "Symptoms" field's value).
+function symptomNames(rec: PatientRecord): string[] {
+  return groupFields(rec, { section: "general", group: "symptoms", label: "" })
+    .filter((f) => !isMissing(f))
+    .map((f) => ((f as { key?: string }).key === "symptoms" ? String(f.value ?? "") : fieldName(f)))
+    .filter(Boolean);
+}
+
+// The record's diagnosis in the vocabulary's names, broadest first (design 4): "Breast cancer · Triple-negative · BRCA1 or
+// BRCA2 mutation". A record without a diagnosis names its first symptoms.
 function summaryLine(rec: PatientRecord): string {
-  if (!hasDiagnosis(rec)) return groupFields(rec, { section: "general", group: "symptoms", label: "" }).some((f) => !isMissing(f)) ? "Symptoms and findings, no diagnosis" : "Diagnosis not entered yet";
-  const parts = [valueOf(rec, "alk") && /positive/i.test(valueOf(rec, "alk")!) ? "ALK-positive" : null, valueOf(rec, "histology")?.replace(/ \(.*\)/, "") ?? valueOf(rec, "site")].filter(Boolean);
-  return parts.length ? parts.join(" ") : "Diagnosis not entered yet";
+  const words = diagnosisWords(rec);
+  if (words.length) return words.join(" · ");
+  const sx = symptomNames(rec);
+  if (!sx.length) return "Diagnosis not entered yet";
+  const shown = sx.slice(0, 2).map((s, i) => (i ? lcFirst(s) : s));
+  return `No diagnosis yet · ${sx.length > 2 ? `${shown.join(", ")} and ${sx.length - 2} more symptoms` : listOf(shown)}`;
+}
+
+// Conditions a record can be set to: each scope with a record form, by its condition's name, then another condition in
+// the member's words, or symptoms only.
+function conditionOptions(vocab: SearchVocabulary): [string, string][] {
+  return [
+    ...vocab.scopes.filter((s) => s.record_form).map((s): [string, string] => [s.id, vocab.entries.find((e) => e.facet === "disease" && e.value === s.record_form!.disease)?.label ?? s.name]),
+    ["other", "Another condition"],
+    ["none", "No diagnosis yet (symptoms and findings)"],
+  ];
+}
+
+function ConditionSelect({ rec, onChange, id = "f-condition-choice", value }: { rec: PatientRecord; onChange: (r: PatientRecord, choice: string) => void; id?: string; value?: string }) {
+  const { vocabulary } = useData();
+  return (
+    <select
+      id={id}
+      value={value ?? conditionChoice(rec, vocabulary)}
+      onChange={(e) => onChange(applyCondition(rec, e.target.value, vocabulary), e.target.value)}
+      className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900"
+    >
+      {value === "" && <option value="">Choose</option>}
+      {conditionOptions(vocabulary).map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 function completeness(rec: PatientRecord) {
@@ -195,10 +229,10 @@ function PatientCard({ p }: { p: PatientRecord }) {
 
 /* ---------- shared editors ---------- */
 
-function FieldInput({ f, onChange, id }: { f: VaultField; onChange: (f: VaultField) => void; id: string }) {
+function FieldInput({ f, onChange, id, choices }: { f: VaultField; onChange: (f: VaultField) => void; id: string; choices?: string[] }) {
   const isTest = "test" in f;
   const value = String((isTest ? f.result : f.value) ?? "");
-  const opts = CHOICES[f.key ?? ""] ?? [];
+  const opts = choices ?? CHOICES[f.key ?? ""] ?? [];
   const set = (v: string) => onChange({ ...f, [isTest ? "result" : "value"]: v || null, status: v ? (f.status === "not recorded" ? "recorded" : f.status) : "not recorded" });
   const cls = "w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 dark:border-slate-700 dark:bg-slate-900";
   if (f.key === "diagnosis_date") return <input id={id} type="month" value={value} onChange={(e) => set(e.target.value)} className={cls} />;
@@ -226,7 +260,7 @@ function FieldInput({ f, onChange, id }: { f: VaultField; onChange: (f: VaultFie
   );
 }
 
-function FieldRow({ f, onChange }: { f: VaultField; onChange: (f: VaultField) => void }) {
+function FieldRow({ f, onChange, rec }: { f: VaultField; onChange: (f: VaultField) => void; rec: PatientRecord }) {
   const id = `f-${f.key ?? fieldName(f)}`;
   return (
     <div className="grid gap-2 border-b border-line py-3 last:border-0 sm:grid-cols-[200px_1fr_160px] sm:items-start dark:border-slate-800">
@@ -235,7 +269,7 @@ function FieldRow({ f, onChange }: { f: VaultField; onChange: (f: VaultField) =>
         {f.timepoint && <span className="block text-[11px] font-normal text-slate-500">{f.timepoint}</span>}
       </label>
       <div>
-        <FieldInput f={f} onChange={onChange} id={id} />
+        <FieldInput f={f} onChange={onChange} id={id} choices={formChoices(rec, f.key ?? "")} />
         {f.matters_for && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">Why it matters: {f.matters_for}</p>}
       </div>
       <select aria-label={`${fieldName(f)} status`} value={f.status} onChange={(e) => onChange({ ...f, status: e.target.value })} className="rounded-lg border border-line bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
@@ -368,7 +402,18 @@ export function NewPatientPage() {
   const toast = useToast();
   const [step, setStep] = useState(0);
   const [rec, setRec] = useState<PatientRecord>(() => blankPatient(""));
-  const keysFor: Record<number, string[]> = { 1: ["birth_year", "sex", "race", "ancestry", "country"], 2: ["site", "histology", "stage", "diagnosis_date"], 3: ["alk", "other_drivers", "her2_mutation", "her2_ihc", "pdl1"] };
+  const [choice, setChoice] = useState("");
+  const { vocabulary } = useData();
+  const form = vocabulary.scopes.find((s) => s.id === choice)?.record_form;
+  // Each step's fields: About for everyone; Diagnosis and Tests from the chosen condition's record form, a condition
+  // named in the member's words, or symptoms and findings.
+  const stepFields = (n: number): VaultField[] => {
+    const at = (keys: string[]) => keys.map((k) => field(rec, k)).filter((f): f is VaultField => !!f);
+    if (n === 1) return at(["birth_year", "sex", "race", "ancestry", "country"]);
+    if (n === 2) return form ? at(form.fields.filter((f) => f.ask && f.group === "diagnosis").map((f) => f.key)) : choice === "other" ? at(["condition", "diagnosis_date"]) : choice === "none" ? groupFields(rec, { section: "general", group: "symptoms", label: "" }) : [];
+    if (n === 3) return form ? at(form.fields.filter((f) => f.ask && f.group !== "diagnosis").map((f) => f.key)) : choice ? groupFields(rec, { section: "general", group: "findings", label: "" }) : [];
+    return [];
+  };
   const full = active.length >= PATIENT_LIMIT;
   const canNext = step !== 0 || rec.patient.nickname.trim().length > 0;
   const create = () => {
@@ -434,12 +479,30 @@ export function NewPatientPage() {
             </fieldset>
           </div>
         )}
-        {keysFor[step] && (
+        {step === 2 && (
+          <div className="border-b border-line pb-3 dark:border-slate-800">
+            <label htmlFor="f-condition-choice" className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              Condition
+            </label>
+            <div className="mt-1">
+              <ConditionSelect
+                rec={rec}
+                value={choice}
+                onChange={(r, c) => {
+                  setRec(r);
+                  setChoice(c);
+                }}
+              />
+            </div>
+            {choice === "none" && <p className="mt-1 text-xs text-slate-500">Record symptoms and test findings as they are. Only a doctor can diagnose.</p>}
+          </div>
+        )}
+        {step === 3 && !choice && <p className="text-sm text-slate-500">Choose a condition in the Diagnosis step to see its tests.</p>}
+        {stepFields(step).length > 0 && (
           <div>
-            {keysFor[step].map((k) => {
-              const f = field(rec, k)!;
-              return <FieldRow key={k} f={f} onChange={(n) => setRec(updateField(rec, k, n))} />;
-            })}
+            {stepFields(step).map((f) => (
+              <FieldRow key={f.key ?? fieldName(f)} rec={rec} f={f} onChange={(n) => setRec(updateField(rec, f.key ?? "", n))} />
+            ))}
           </div>
         )}
         {step === 4 && (
@@ -547,7 +610,7 @@ export function PatientPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { get } = usePatients();
-  const { app, claims } = useData();
+  const { app, claims, vocabulary } = useData();
   const allReviews = useLoaded("reviews");
   const seeds = useLoaded("vault");
   const prefs = usePrefs();
@@ -567,6 +630,7 @@ export function PatientPage() {
   const memorial = rec.patient.status === "deceased";
   const by = valueOf(rec, "birth_year");
   const archived = isArchived(rec);
+  const dx = diagnosisOf(rec, vocabulary);
 
   return (
     <CitationScope>
@@ -613,9 +677,18 @@ export function PatientPage() {
                   ["Born", by],
                   ["Sex", valueOf(rec, "sex")],
                   ["Ancestry", valueOf(rec, "ancestry") ?? valueOf(rec, "race")],
-                  ...(hasDiagnosis(rec) ? [["Diagnosed", valueOf(rec, "diagnosis_date") ? monthLabel(valueOf(rec, "diagnosis_date")) : null]] : [["Diagnosis", "None recorded"]]),
-                  ...(field(rec, "alk") ? [["ALK", valueOf(rec, "alk")]] : []),
-                  ...(field(rec, "brca") ? [["BRCA", valueOf(rec, "brca")?.replace(/^positive:\s*/i, "")]] : []),
+                  ...(dx
+                    ? [
+                        ["Treatment area", dx.area?.label],
+                        ["Condition", dx.condition?.label ?? dx.conditionText],
+                        ...(diagnosisWords(rec).length > 1 ? [["Sub-type", diagnosisWords(rec).slice(1).join(", ")]] : []),
+                        ...(dx.cancer && valueOf(rec, "stage") ? [["Stage at diagnosis", valueOf(rec, "stage")]] : []),
+                        ["Diagnosed", valueOf(rec, "diagnosis_date") ? monthLabel(valueOf(rec, "diagnosis_date")) : null],
+                      ]
+                    : [
+                        ["Diagnosis", "None recorded"],
+                        ["Symptoms", symptomNames(rec).length ? `${symptomNames(rec).length} recorded` : null],
+                      ]),
                   ...(rec.patient.remission_date ? [["Remission", `since ${monthLabel(rec.patient.remission_date)}`]] : []),
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2">
@@ -673,7 +746,10 @@ export function PatientPage() {
             {dps.length === 0 && <p className="px-3 text-sm text-slate-500">Add treatments to see decision points.</p>}
             {!rec.hasReviews && rec.oncology.treatments.length > 0 && (
               <p data-no-reviews className="px-3 text-xs text-slate-500">
-                Decision-point reviews are generated for non-small cell lung cancer so far. Each decision point here links to the evidence at that time instead.
+                Each decision point links to the evidence published by that date, so you can see what was known when each decision was made.{" "}
+                {dx?.scope?.reviews
+                  ? `Full reviews of every option are prepared ahead of time for the demo patients, not yet for patients you add.`
+                  : `Full reviews of every option are built for ${listOf(vocabulary.scopes.filter((s) => s.reviews).map((s) => lcFirst(s.name)))} so far, not yet for ${lcFirst(dx?.condition?.label ?? "this condition")}.`}
               </p>
             )}
             <div>
@@ -741,7 +817,7 @@ export function PatientPage() {
         {tab === "missing" && (
           <div>
             <p className="mb-3 flex items-start gap-2 text-sm text-slate-600 dark:text-slate-400">
-              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> These details would change matches and reviews. A pathology or genetic testing report usually has them.
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> These details would change matches and reviews.{dx?.form ? ` ${dx.form.records_from} usually has them.` : ""}
             </p>
             {missing.map((f, i) => (
               <div key={i} className="flex flex-wrap items-start justify-between gap-2 border-b border-line py-2.5 dark:border-slate-800">
@@ -917,6 +993,11 @@ export function EditPatientPage() {
                 <option value="deceased">In memory</option>
               </select>
             </label>
+            <label className="text-xs text-slate-500 sm:col-span-3">
+              Condition
+              <ConditionSelect id="f-condition" rec={draft} onChange={(r) => setDraft(r)} />
+              <span className="mt-1 block text-[11px]">Choosing another condition replaces the diagnosis and test details with that condition's. Nothing changes until you save.</span>
+            </label>
             {draft.patient.status === "deceased" && (
               <label className="text-xs text-slate-500">
                 Date of death (month)
@@ -949,7 +1030,7 @@ export function EditPatientPage() {
             {GROUPS.filter((g) => g.label === label)
               .flatMap((g) => groupFields(draft, g))
               .map((f, i) => (
-                <FieldRow key={`${f.key}-${i}`} f={f} onChange={(n) => setDraft(updateField(draft, f.key ?? "", n))} />
+                <FieldRow key={`${f.key}-${i}`} rec={draft} f={f} onChange={(n) => setDraft(updateField(draft, f.key ?? "", n))} />
               ))}
           </Section>
         ))}
