@@ -300,22 +300,33 @@ export function IconArray({ value, label }: { value: number; label: string }) {
   );
 }
 
+// Each detail's score, what it means, and how much it counts: the overall score is the weighted average of the rows.
 export function MatchReasons({ m }: { m: MatchResult }) {
+  const total = m.breakdown.reduce((s, b) => s + (b.weight ?? 0), 0);
+  const num = (x: number) => String(Math.round(x * 100) / 100);
   return (
-    <ul className="space-y-1 text-xs">
-      {m.breakdown.map((b) => {
-        const v = Math.round(b.score * 100);
-        return (
-          <li key={b.facet} className="flex gap-2">
-            <span className={cx("w-9 shrink-0 text-right font-semibold tabular-nums", b.excluded ? "text-rose-600" : v >= 85 ? "text-emerald-600" : v >= 60 ? "text-slate-700 dark:text-slate-300" : "text-amber-600")}>{v}%</span>
-            <span className="w-24 shrink-0 text-slate-500">{b.concept ? conceptLabel(b.concept) : FACET_LABEL[b.facet]}</span>
-            <span className="text-slate-600 dark:text-slate-400">
-              {b.reason ?? (v === 100 ? "Exact match" : b.tier)}
-              {b.claim && <Cite id={b.claim} />}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="text-xs">
+      <ul className="space-y-1">
+        {m.breakdown.map((b) => {
+          const v = Math.round(b.score * 100);
+          return (
+            <li key={b.facet + (b.concept ?? "")} className="flex gap-2">
+              <span className={cx("w-9 shrink-0 text-right font-semibold tabular-nums", b.excluded ? "text-rose-600" : v >= 85 ? "text-emerald-600" : v >= 60 ? "text-slate-700 dark:text-slate-300" : "text-amber-600")}>{v}%</span>
+              <span className="w-24 shrink-0 text-slate-500">{b.concept ? conceptLabel(b.concept) : FACET_LABEL[b.facet]}</span>
+              <span className="min-w-0 flex-1 text-slate-600 dark:text-slate-400">
+                {b.reason ?? (v === 100 ? "Exact match" : b.tier)}
+                {b.claim && <Cite id={b.claim} />}
+                {b.weight !== undefined && total > 0 && (
+                  <span data-weight className="ml-1 whitespace-nowrap text-slate-400">
+                    · counts {num(b.weight)} of {num(total)}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {total > 0 && <p className="mt-1.5 text-[11px] text-slate-500">Relevance is the average of these scores, each weighted by how much it counts.</p>}
+    </div>
   );
 }

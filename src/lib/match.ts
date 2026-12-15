@@ -52,6 +52,8 @@ export interface FacetScore {
   reason?: string;
   claim?: string;
   excluded?: boolean;
+  // How much this detail counts toward the overall score (its weight; the weights of all rows add up to the whole).
+  weight?: number;
 }
 
 export interface MatchResult {
@@ -72,7 +74,7 @@ export function setSearchVocabulary(classes: Record<string, string>, facets: Rec
   CONCEPT_FACETS = facets;
 }
 export const conceptLabel = (key: string) => CONCEPT_FACETS[key]?.label ?? key;
-// Symptoms relate a search to an area but never match content (design 11.13).
+// Symptoms relate a search to an area and count below every level of the hierarchy (design 4, 11.13).
 export const isRelatedOnly = (key: string) => !!CONCEPT_FACETS[key]?.related_only;
 
 function tierOf(t: Tier | undefined): { score: number; tier: string; excluded: boolean } {
@@ -84,7 +86,10 @@ function hierarchy(score: number, tier: string, reason?: string): Omit<FacetScor
   return { score, tier, reason };
 }
 
-const NOT_STATED: Omit<FacetScore, "facet"> = { score: TIER_SCORE["not-stated"], tier: "not stated", reason: "Not stated in this content" };
+const NOT_STATED: Omit<FacetScore, "facet"> = { score: TIER_SCORE["not-stated"], tier: "not stated", reason: "Partial credit: not mentioned in this content" };
+// A symptom the content does not mention (design 5.3, v0.52): less partial credit than other details, so that content
+// naming the symptom stands out.
+const SYMPTOM_NOT_MENTIONED: Omit<FacetScore, "facet"> = { score: 0.5, tier: "not mentioned", reason: "Partial credit: this symptom isn't mentioned" };
 const tiered = (t: Tier, reason: string, claim: string) => ({ score: TIER_SCORE[t], tier: t.replace("-", " "), reason, claim, excluded: t === "excluded" });
 
 function scoreSex(sex: "female" | "male", f: SexFacet | undefined): Omit<FacetScore, "facet"> {
@@ -219,7 +224,7 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
   if (!q.area && q.areas?.length) {
     const inside = doc.facets?.area && (q.areas.includes(doc.facets.area) || doc.facets.areas?.some((a) => q.areas!.includes(a)));
     const s = !doc.facets?.area ? hierarchy(0.6, "not stated") : inside ? hierarchy(1, "exact") : hierarchy(0, "unrelated", "A different area of medicine");
-    breakdown.push({ facet: "area", ...s });
+    breakdown.push({ facet: "area", ...s, weight: WEIGHTS.area });
     num += WEIGHTS.area * s.score;
     den += WEIGHTS.area;
   }
@@ -227,8 +232,8 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
     if (q[key] === undefined || q[key] === false || (skip.has(key) && !(key === "age" && labelAge))) continue;
     const s = scoreFacet(key, q, doc.facets, doc);
     if (!s) continue;
-    breakdown.push({ facet: key, ...s });
     const w = WEIGHTS[key] * (confidence[key] ?? 1);
+    breakdown.push({ facet: key, ...s, weight: w });
     num += w * s.score;
     den += w;
   }
@@ -237,18 +242,19 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
     for (const [key, value] of Object.entries(q.concepts ?? {})) {
       const named = doc.facets?.concepts?.[key];
       // A symptom (design 4, 5.4): content that names it fits better; content that does not, or names another symptom,
-      // is not stated rather than different, since many results bear on several symptoms. Its weight is below every level.
+      // gets reduced partial credit rather than "different", since many results bear on several symptoms. Its weight is
+      // below every level.
       const s = isRelatedOnly(key)
         ? named?.includes(value)
           ? { score: 1, tier: "names it", reason: "Names this symptom" }
-          : NOT_STATED
+          : SYMPTOM_NOT_MENTIONED
         : !named
           ? NOT_STATED
           : named.includes(value)
             ? hierarchy(1, "exact")
             : hierarchy(0.3, "different", `About a different ${conceptLabel(key).toLowerCase()}`);
-      breakdown.push({ facet: "concepts", ...s, concept: key });
       const w = (CONCEPT_FACETS[key]?.weight ?? 1) * (confidence.concepts ?? 1);
+      breakdown.push({ facet: "concepts", ...s, concept: key, weight: w });
       num += w * s.score;
       den += w;
     }
@@ -271,8 +277,8 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
             : { score: 0.7, tier: "with a related condition", reason: `${r.reason}. At ${shown}, only with a weight-related condition`, claim: r.claims[0] };
         else s = tiered("excluded", `${r.reason}. ${shown} is outside it`, r.claims[0]);
       }
-      breakdown.push({ facet: "measures", ...s, concept: key });
       const w = (CONCEPT_FACETS[key]?.weight ?? 1) * (confidence.measures ?? 1);
+      breakdown.push({ facet: "measures", ...s, concept: key, weight: w });
       num += w * s.score;
       den += w;
     }
