@@ -235,9 +235,18 @@ export function match(q: QueryFacets, doc: SearchDoc, skip: Set<FacetKey> = new 
   // A scope's concept facets: the content names the value, names another value of the facet, or does not say.
   if (!skip.has("concepts")) {
     for (const [key, value] of Object.entries(q.concepts ?? {})) {
-      if (isRelatedOnly(key)) continue;
       const named = doc.facets?.concepts?.[key];
-      const s = !named ? NOT_STATED : named.includes(value) ? hierarchy(1, "exact") : hierarchy(0.3, "different", `About a different ${conceptLabel(key).toLowerCase()}`);
+      // A symptom (design 4, 5.4): content that names it fits better; content that does not, or names another symptom,
+      // is not stated rather than different, since many results bear on several symptoms. Its weight is below every level.
+      const s = isRelatedOnly(key)
+        ? named?.includes(value)
+          ? { score: 1, tier: "names it", reason: "Names this symptom" }
+          : NOT_STATED
+        : !named
+          ? NOT_STATED
+          : named.includes(value)
+            ? hierarchy(1, "exact")
+            : hierarchy(0.3, "different", `About a different ${conceptLabel(key).toLowerCase()}`);
       breakdown.push({ facet: "concepts", ...s, concept: key });
       const w = (CONCEPT_FACETS[key]?.weight ?? 1) * (confidence.concepts ?? 1);
       num += w * s.score;

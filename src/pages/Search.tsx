@@ -163,7 +163,7 @@ export function typeLabel(d: SearchDoc, disease?: string): string {
   return TYPE_INFO[d.type]?.label ?? d.type;
 }
 
-function ResultPost({ r, safety = false, disease, sponsoredFor, unmatched = false }: { r: Result; safety?: boolean; disease?: string; sponsoredFor?: string; unmatched?: boolean }) {
+function ResultPost({ r, safety = false, disease, sponsoredFor }: { r: Result; safety?: boolean; disease?: string; sponsoredFor?: string }) {
   const { drugs, trials } = useData();
   const prefs = usePrefs();
   const toast = useToast();
@@ -198,13 +198,10 @@ function ResultPost({ r, safety = false, disease, sponsoredFor, unmatched = fals
         </>
       }
       aside={
-        // A symptom-only search relates results to an area; it does not match them, so no relevance is shown.
-        unmatched ? undefined : (
-          <button onClick={() => setWhy(!why)} aria-expanded={why} aria-label={`Relevance ${r.m.pct}%: why this result is relevant`} className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
-            <MatchPill pct={r.m.pct} capped={capped} />
-            {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-        )
+        <button onClick={() => setWhy(!why)} aria-expanded={why} aria-label={`Relevance ${r.m.pct}%: why this result is relevant`} className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80">
+          <MatchPill pct={r.m.pct} capped={capped} />
+          {why ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
       }
       title={titleFor(d, disease)}
       href={d.href}
@@ -381,7 +378,7 @@ function TrialStatusBar({ value, counts, onChange }: { value: TrialStatus; count
   );
 }
 
-function Findings({ results, tab, filters, setTab, setFilters, noRelevance = false }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void; noRelevance?: boolean }) {
+function Findings({ results, tab, filters, setTab, setFilters }: { results: Result[]; tab: string; filters: Filters; setTab: (t: string) => void; setFilters: (f: Filters) => void }) {
   const { trials, publications, feed } = useData();
   const total = results.length;
   // Each count is what the list would show after clicking it, with the other filters still applied.
@@ -399,17 +396,13 @@ function Findings({ results, tab, filters, setTab, setFilters, noRelevance = fal
     <SideCard title="About these results">
       <div className="text-2xl font-bold text-slate-900 dark:text-white">{total}</div>
       <div className="text-xs text-slate-500">results from FDA, ClinicalTrials.gov, PubMed, and CMS. Tap a row to filter; each number shows what you'll get with your other filters applied.</div>
-      {!noRelevance && (
-        <>
-          <div className="label mt-4 mb-1">How relevant they are</div>
-          <div className="space-y-0.5">
-            <Bar label="Highly relevant (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
-            <Bar label="Relevant (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
-            <Bar label="Less relevant" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
-            <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
-          </div>
-        </>
-      )}
+      <div className="label mt-4 mb-1">How relevant they are</div>
+      <div className="space-y-0.5">
+        <Bar label="Highly relevant (85%+)" n={q("strong")} total={total} tone="bg-emerald-500" active={filters.quality === "strong"} onClick={() => setQuality("strong")} />
+        <Bar label="Relevant (60–84%)" n={q("good")} total={total} active={filters.quality === "good"} onClick={() => setQuality("good")} />
+        <Bar label="Less relevant" n={q("weak")} total={total} tone="bg-slate-400" active={filters.quality === "weak"} onClick={() => setQuality("weak")} />
+        <Bar label="Not a match" n={q("none")} total={total} tone="bg-rose-400" active={filters.quality === "none"} onClick={() => setQuality("none")} />
+      </div>
       <div className="label mt-4 mb-1">By type</div>
       <div className="space-y-0.5">
         {byType.map((t) => (
@@ -535,8 +528,6 @@ function Summary({ results, facets, query, onTab, safety, only, trialStatus, tri
     </span>
   );
   const lead = understood(facets, vocabulary);
-  // A symptom-only search relates results to an area without matching them, so relevance is not quoted.
-  const related = isSymptomOnly(facets, vocabulary);
   const found = (
     [
       ["treatment", count(TREAT_TYPES), "treatment", "treatments"],
@@ -702,7 +693,7 @@ function Summary({ results, facets, query, onTab, safety, only, trialStatus, tri
                 <Link to={bestTrial.doc.href} className="font-medium text-slate-900 hover:underline dark:text-white">
                   {bestTrial.doc.title}
                 </Link>
-                {!related && ` (relevance ${bestTrial.m.pct}%)`}.
+                 (relevance {bestTrial.m.pct}%).
               </>
             )}
             {facets.line === "after-lorlatinib" && <span className="block text-xs text-slate-500">No approved ALK pill has published results specifically after lorlatinib.</span>}
@@ -757,7 +748,7 @@ function Summary({ results, facets, query, onTab, safety, only, trialStatus, tri
                   {r.doc.title}
                 </Link>
                 <span className="block text-xs text-slate-500">
-                  {[phaseWords(trials[r.doc.id]), STATUS_WORDS[r.doc.status ?? ""] ?? r.doc.status, r.doc.us_sites ? "US sites" : null, !related && `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
+                  {[phaseWords(trials[r.doc.id]), STATUS_WORDS[r.doc.status ?? ""] ?? r.doc.status, r.doc.us_sites ? "US sites" : null, `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
                 </span>
                 {fitsWords(r) && <span className="block text-xs text-slate-600 dark:text-slate-400">Fits your search on: {fitsWords(r)}.</span>}
               </>
@@ -786,7 +777,7 @@ function Summary({ results, facets, query, onTab, safety, only, trialStatus, tri
                   {r.doc.title}
                 </a>
                 <span className="block text-xs text-slate-500">
-                  {[publications[r.doc.pmid!]?.journal, monthLabel(publications[r.doc.pmid!]?.available_from), !related && `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
+                  {[publications[r.doc.pmid!]?.journal, monthLabel(publications[r.doc.pmid!]?.available_from), `relevance ${r.m.pct}%`].filter(Boolean).join(" · ")}
                 </span>
               </>
             )}
@@ -1167,7 +1158,7 @@ export function SearchPage() {
                 )}
               </SideCard>
             )}
-            {!gated && <Findings results={shown} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} noRelevance={symptomOnly} />}
+            {!gated && <Findings results={shown} tab={tab} filters={filters} setTab={changeTab} setFilters={setFilters} />}
             <Disclaimer />
           </>
         }
@@ -1363,7 +1354,7 @@ export function SearchPage() {
             ))}
             .
             <span className="mt-0.5 block text-xs text-slate-500">
-              {relatedConditions.length === 1 ? "The only one" : "The ones"} Pharmasight has collected so far. The results below are information about {relatedConditions.length === 1 ? "it" : "them"}; they are not matched to {rec ? `${rec.patient.nickname}'s` : "your"} symptoms.
+              {relatedConditions.length === 1 ? "The only one" : "The ones"} Pharmasight has collected so far. The results below are information about {relatedConditions.length === 1 ? "it" : "them"}. Relevance shows how each result fits the details given: symptoms count for less than a condition, sub-type, or treatment, and a high score does not mean the symptoms point to this condition.
               {rec && ` They come from the symptoms recorded for ${rec.patient.nickname}, not from a diagnosis; only a doctor can diagnose.`}
             </span>
           </div>
@@ -1433,7 +1424,7 @@ export function SearchPage() {
           {!activeFilters.length && <Summary key={`${tab}-${JSON.stringify(facets)}`} only={tab === "all" ? undefined : tab} results={shown} facets={facets} query={q} onTab={changeTab} safety={safety} trialStatus={trialStatus} trialCounts={trialCounts} onTrialStatus={setTrialStatus} />}
           {sponsored && <ResultPost key={`sponsored-${sponsored.doc.id}`} r={sponsored} safety={safety} disease={facets.disease} sponsoredFor={rec!.patient.nickname} />}
           {list.ok.filter((r) => r !== sponsored).map((r) => (
-            <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} unmatched={symptomOnly} />
+            <ResultPost key={r.doc.id} r={r} safety={safety} disease={facets.disease} />
           ))}
           {list.ok.length === 0 && <p className="px-3 py-8 text-center text-sm text-slate-500">No matching results.</p>}
           {list.capped.length > 0 && (
